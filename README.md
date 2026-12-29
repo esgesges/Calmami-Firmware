@@ -1,0 +1,67 @@
+# CalmDevice v4.0 — "Make it yours"
+
+Dispositivo per aiutare chi soffre d'ansia a calmarsi: misura battito e SpO2, e guida esercizi di respirazione e rilassamento
+scegliendo e adattando quelli che funzionano meglio per te. **Non e' un dispositivo medico.**
+
+## Come si usa
+Un solo pulsante: **breve = avanti**, **lungo = conferma/ferma**.
+
+1. **Attacco di panico** — parte da solo dopo 3 secondi se non tocchi nulla; il dispositivo sceglie l'esercizio.
+2. **Attacco d'ansia** — il dispositivo sceglie l'esercizio.
+3. **Stress** — scegli tu uno dei 10 esercizi.
+4. **Battito** — misura live (BPM, SpO2 indicativa, qualita' del segnale).
+5. **Impostazioni** — luminosita', volume del buzzer, tema chiaro/scuro, aggiornamento firmware, azzera "make it yours".
+
+Appoggia il dito su uno dei due sensori: il primo battito compare dopo circa 4-5 secondi.
+Durante gli esercizi il battito e' in alto a sinistra; a fine sessione vedi quanto e' cambiato.
+
+## "Make it yours"
+Panico e ansia imparano da come reagisce il tuo battito: provano prima tutti gli esercizi, poi scelgono piu' spesso quelli
+che ti fanno calmare prima (senza mai escluderne nessuno) e regolano il ritmo del respiro. Niente domande: usa solo i sensori.
+I dati restano nella memoria del dispositivo. Puoi cancellarli da Impostazioni.
+
+## Aggiornare il firmware
+Dall'app: Home o Impostazioni -> Firmware. Se c'e' una versione nuova su GitHub premi *Installa*; altrimenti *Scegli un file .bin* e seleziona `calm_device.ino.bin`. Poi tieni premuto il pulsante sul dispositivo per confermare. Il WiFi non serve piu'.
+
+## Installazione (Arduino IDE)
+- Scheda *ESP32S3 Dev Module*, core ESP32 **3.x**, Serial Monitor 115200.
+- Librerie: Adafruit GFX, Adafruit ST7735 and ST7789, Adafruit BusIO, SparkFun MAX3010x.
+- Partition Scheme con slot OTA; Flash Size = quella del modulo.
+- Apri `calm_device/calm_device.ino` (gli altri file `.h` devono stare nella stessa cartella).
+
+## Dati importanti (pin e componenti)
+| | |
+|---|---|
+| Display ST7789 240x320 | CS 10, DC 9, RST 8, MOSI 11, SCLK 12, backlight 18 |
+| MAX30102 #1 / #2 | I2C IO7/IO6 (`Wire`) / IO15/IO16 (`Wire1`) |
+| MAX17048 | IO1/IO2 (condivide `Wire`, spostato per pochi ms) |
+| Pulsante / Buzzer | IO3 (pull-up esterno) / IO21 |
+| LED verde 1, 2, blu | IO13, IO14, IO17 |
+
+Dettagli tecnici, protocollo BLE (incluso il nuovo comando `0x03` per avviare l'esercizio adattivo) e regole di modifica: vedi `AGENTS.md`.
+
+## Limiti da conoscere
+- La SpO2 e' **indicativa**: la curva non e' calibrata. Non usarla per decisioni mediche.
+- Il tempo di misura e la precisione sono stati verificati su segnali simulati: controlla sul dito reale (`PPG_DEBUG` in `sensors.h`).
+- Lo stato di carica dipende dal registro del MAX17048: se l'icona non segue la ricarica, regola le soglie in `sensors.h`.
+
+## Test sul PC
+Cartella `host_test/`: test del motore adattivo, simulazione del tempo al primo battito e rendering delle schermate (vedi `host_test/LEGGIMI.txt`).
+
+
+## Novita' v4.1 (con la nuova app)
+- Emergenza: 4 pressioni del pulsante durante l'esercizio "attacco di panico" avvisano l'app, che invia la posizione al contatto e lo chiama.
+- Eventi (sessioni, misure BPM/SpO2) e impostazioni (luminosita', volume buzzer, tema) via BLE; comando `0x20` per azzerare "make it yours".
+- Il primo flash della v4.1 si fa come sempre (USB o OTA della versione precedente). Non provato su un ESP32 reale.
+
+## Novita' v4.2: mascotte
+Scegli il personaggio in Opzioni -> Mascotte (premi per cambiare, tieni premuto per confermare) o dall'app. Saluta all'accensione, parla nel menu, tiene compagnia mentre il sensore misura e respira con te negli esercizi.
+
+## Novita' v4.3: aggiornamento via Bluetooth
+Nell'app: Impostazioni -> Aggiorna via Bluetooth, scegli `calm_device.ino.bin`, poi tieni premuto il pulsante sul dispositivo per confermare.
+
+## Novita' v4.4
+- Battito piu' stabile (media degli ultimi 10 secondi) senza rallentare la prima misura.
+- Negli esercizi il battito e' grande, in alto; la mascotte resta al centro.
+- Simbolo Bluetooth in alto a destra, sbarrato se l'app non e' collegata.
+- Aggiornamento solo via Bluetooth: tolto il WiFi, piu' memoria libera.

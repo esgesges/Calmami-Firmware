@@ -1,0 +1,10 @@
+Test sul PC del firmware CalmDevice v4 (non servono la scheda ne' l'Arduino IDE).
+Esegui:  ./run_all.sh   (richiede g++, git, Python 3 con Pillow; scarica Adafruit GFX da GitHub)
+
+Cosa controlla:
+- tests/test_adaptive.cpp: scelta degli esercizi, ritmo, persistenza del motore "make it yours"
+- sens/test_sensor.cpp: sensors.h + ppg.h con un dito simulato (tempo e errore al primo BPM)
+- harness.cpp / harness2.cpp: compila il firmware con librerie finte, simula pulsante, tempo e BLE,
+  salva le schermate in out/*.png e verifica avvio automatico, navigazione, comandi BLE, scritture fuori schermo
+
+Limiti: e' una simulazione. Non prova il vero core ESP32, il WiFi, i sensori reali, la velocita' di disegno o la RAM.
