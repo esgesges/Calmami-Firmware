@@ -69,3 +69,5 @@ extern EspClass ESP;
 #ifndef _swap_int16_t
 #define _swap_int16_t(a, b) { int16_t t = a; a = b; b = t; }
 #endif
+#include <algorithm>
+using std::min; using std::max;   // come nel core ESP32 3.x

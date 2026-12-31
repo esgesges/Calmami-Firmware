@@ -109,7 +109,8 @@ int main() {
   // batteria e sessione in corso
   batteriaPercento = 12; request(); run(5); CHK(screen == SCR_MAIN && code() == 500 + OE_BATTERY);
   inCarica = true; request(); run(5); CHK(screen == SCR_BLEOTA); press(); inCarica = false; batteriaPercento = 60;
-  startSession(4, false, 0); request(); run(5); CHK(screen == SCR_BREATH && code() == 500 + OE_BUSY); endSession(false);
+  startSession(4, false, 0); request(); run(5); CHK(screen == SCR_READY && code() == 500 + OE_BUSY); endSession(false);
+  startSession(4, false, 0); run(READY_MS); request(); run(5); CHK(screen == SCR_BREATH && code() == 500 + OE_BUSY); endSession(false);
   // comandi ignorati durante l'aggiornamento; annullo dall'app
   request(); run(5); confirm(); pendingParam = 3; pendingCmd = 0x01; run(5); CHK(screen == SCR_BLEOTA && otaState == OTA_RECV);
   { uint8_t a = 3; otaOnCtrl(&a, 1); run(5); CHK(code() == 500 + OE_CANCEL); } back();

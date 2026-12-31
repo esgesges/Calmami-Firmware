@@ -36,6 +36,8 @@ static void fakeSensors(int bpm, int spo2, float q, bool finger = true) {
   for (auto *s : ss) { s->ok = true; s->ditoVeloce = finger; s->valido = finger && bpm; s->bpmMostrato = bpm; s->spo2Mostrato = spo2; s->qualita = q; s->misuraPronta = true; s->stato = finger ? PPG_OK : PPG_ATTESA; }
 }
 static void snap(const char *n) { dump(n); }
+// avvia un esercizio e supera la pausa iniziale
+static void begin(uint8_t id) { startSession(id, false, 0); run(READY_MS); }
 #define CHK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } else printf("ok: %s\n", #c); } while (0)
 
 static int fitErr = 0;
@@ -48,9 +50,7 @@ int main() {
   g_millis = 5000; uiSetup();
   for (int m = 0; m < MASCOT_N; m++) { char q[40]; snprintf(q, 40, "Ciao, sono %s!", MASCOT_NAME[m]); fit(q, F_SM, 212); for (auto s : MASCOT_SAY[m]) fit(s, F_SM, MB_W - 10); }
   for (auto s : SAY_MENU) fit(s, F_SM, MB_W - 10);
-  for (auto s : SAY_BREATH) fit(s, F_SM, 236);
   for (auto s : {"Premi: avanti\nTieni: OK", "Panico tra 3 s\nPremi: annulla", "Ho bisogno di\nuna ricarica", "Il battito\ne' sceso!", "Va bene cosi'.\nCi hai provato", "Fatto!\nOttimo lavoro"}) fit(s, F_SM, MB_W - 10);
-  fit("Continua a respirare con me", F_SM, 236);
   CHK(fitErr == 0);
   gaugePresent = true; batteriaOK = true; batteriaPercento = 60; bleStart("test"); bleConnected = true;
   fakeSensors(0, 0, 0, false); s1.ok = s2.ok = true;
@@ -61,12 +61,12 @@ int main() {
     snprintf(n, 40, "m%d_0boot", m); snap(n);
     bootAutoPending = false; enterMain(); run(1500); snprintf(n, 40, "m%d_1main", m); snap(n);
     for (int ph = 0; ph < 3; ph++) {
-      fakeSensors(100, 96, 0.9f); g_millis = 100000; startSession(4, false, 0);
+      fakeSensors(100, 96, 0.9f); g_millis = 100000; begin(4);
       if (ph == 0) run(600); else if (ph == 1) run(4900);
       else { cycleIdx = 28; run(4900); }
       snprintf(n, 40, "m%d_%dbreath", m, ph + 2); snap(n); endSession(false);
     }
-    setTheme(false); bootAutoPending = false; startSession(7, false, 0); run(2000); snprintf(n, 40, "m%d_5light", m); snap(n); endSession(false);
+    setTheme(false); bootAutoPending = false; begin(7); run(2000); snprintf(n, 40, "m%d_5light", m); snap(n); endSession(false);
   }
   setTheme(true); setMascot(0);
   // agitazione alta (errore sensore)
@@ -79,24 +79,24 @@ int main() {
   hold(); CHK(screen == SCR_SETTINGS && seSel == 3 && prefs.getUChar("masc", 9) == 1);
   CHK(configChar->last.size() == 4 && configChar->last[3] == 1);
   // le altre voci sono ancora al posto giusto
-  press(); press(); hist.t[0][3].uses = 5; hold(); CHK(seConfirmReset && hist.t[0][3].uses == 5); hold(); CHK(hist.t[0][3].uses == 0);
-  press(); hold(); CHK(screen == SCR_MAIN);
+  for (int k = 0; k < 5; k++) press(); CHK(seSel == SE_RESET); hist.t[0][3].uses = 5; hold(); CHK(seConfirm == SE_RESET && hist.t[0][3].uses == 5); hold(); CHK(hist.t[0][3].uses == 0);
+  press(); press(); press(); hold(); CHK(screen == SCR_MAIN);
   // dall'app: 4 byte cambia, assente (0xFF) o fuori intervallo no
   pendingCfgVal[0] = 4; pendingCfgVal[1] = 2; pendingCfgVal[2] = 1; pendingCfgVal[3] = 4; pendingCfg = true; run(5);
   CHK(mascot == 4 && configChar->last[3] == 4 && configChar->last[2] == 1);
   pendingCfgVal[3] = 0xFF; pendingCfg = true; run(5); CHK(mascot == 4);
   pendingCfgVal[3] = 77; pendingCfg = true; run(5); CHK(mascot == 4);
   // tema durante una sessione: l'app riceve il valore richiesto
-  startSession(4, false, 0); run(100); pendingCfgVal[2] = 0; pendingCfg = true; run(5);
+  begin(4); run(100); pendingCfgVal[2] = 0; pendingCfg = true; run(5);
   CHK(darkMode && themePending && configChar->last[2] == 0); endSession(false); CHK(!darkMode); setTheme(true);
   // countdown di accensione, sonno, batteria
   setMascot(0); bootAutoPending = true; enterMain(); run(1200); snap("t_count"); press(); CHK(!bootAutoPending);
   run(70000); snap("t_sleep"); CHK(screen == SCR_MAIN); batteriaPercento = 9; alimentatoUSB = inCarica = false; enterMain(); run(8000); CHK(mmSayN == 1 && !talking() == false); snap("t_batt"); batteriaPercento = 60;
-  startSession(9, false, 0); run(500); press(); press(); run(200); snap("t_conta"); endSession(false);
-  startSession(4, false, 0); fakeSensors(100, 96, 0.9f); run(16000); fakeSensors(80, 97, 0.9f); run(8000); endSession(true); run(300); snap("t_sum");
-  startSession(4, false, 0); run(11000); snap("t_phrase"); endSession(false);
+  begin(9); run(500); press(); press(); run(200); snap("t_conta"); endSession(false);
+  begin(4); fakeSensors(100, 96, 0.9f); run(16000); fakeSensors(80, 97, 0.9f); run(8000); endSession(true); run(300); snap("t_sum");
+  begin(4); run(11000); snap("t_phrase"); endSession(false);
   // stress di tutte le schermate: nessuna scrittura fuori dai limiti
-  for (int m = 0; m < MASCOT_N; m++) { setMascot(m); for (int id = 1; id <= 10; id++) { startSession(id, false, 0); run(3000); endSession(true); run(300); } }
+  for (int m = 0; m < MASCOT_N; m++) { setMascot(m); for (int id = 1; id <= 10; id++) { begin(id); run(3000); endSession(true); run(300); } }
   printf("oob writes: %d, fails: %d\n", g_oob, fails);
   return fails + g_oob;
 }

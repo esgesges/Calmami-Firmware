@@ -36,22 +36,24 @@ static void fakeSensors(int bpm, int spo2, float q, bool finger = true) {
   for (auto *s : ss) { s->ok = true; s->ditoVeloce = finger; s->valido = finger && bpm; s->bpmMostrato = bpm; s->spo2Mostrato = spo2; s->qualita = q; s->misuraPronta = true; s->stato = finger ? PPG_OK : PPG_ATTESA; }
 }
 static void snap(const char *n) { dump(n); }
+// avvia un esercizio e supera la pausa iniziale
+static void begin(uint8_t id) { startSession(id, false, 0); run(READY_MS); }
 #define CHK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } else printf("ok: %s\n", #c); } while (0)
 
 int main() {
   int fails = 0; g_millis = 5000; uiSetup(); gaugePresent = batteriaOK = true; batteriaPercento = 60; bleStart("t"); bleConnected = true; bleConnectedAt = 1;
   bootAutoPending = false; setMascot(0); enterMain();
-  fakeSensors(0, 0, 0, false); startSession(4, false, 0); run(1500); snap("n1_nodito");
+  fakeSensors(0, 0, 0, false); begin(4); run(1500); snap("n1_nodito");
   fakeSensors(0, 0, 0, true); run(300); snap("n2_ascolto");
   fakeSensors(118, 96, 0.9f); run(5000); CHK(combinedBpm() == 118); snap("n3_respiro");
   bleConnected = false; run(13000); snap("n4_frase");
   fakeSensors(88, 96, 0.9f); run(1000); CHK(combinedBpm() == 118); run(3500); CHK(combinedBpm() == 88); endSession(false);
-  bleConnected = true; startSession(6, false, 0); run(2000); snap("n5_passi"); endSession(false);
-  setMascot(2); startSession(7, false, 0); run(2000); snap("n6_passi3"); endSession(false);
-  startSession(9, false, 0); run(500); press(); run(300); snap("n7_conta"); endSession(false);
-  startMode(MODE_PANIC); bt = &BREATH[2]; run(3000); press(); press(); press(); press(); run(300); CHK(emergencyActive); snap("n8_emergenza"); run(9000); snap("n9_emergenza2"); endSession(false);
-  setMascot(0); setTheme(false); bleConnected = false; startSession(5, false, 0); run(3000); snap("na_chiaro"); endSession(false); setTheme(true); bleConnected = true;
-  enterSettings(); press(); press(); press(); press(); hold(); CHK(screen == SCR_UPDATE); run(500); snap("nb_istruzioni"); press(); CHK(screen == SCR_MAIN);
+  bleConnected = true; begin(6); run(2000); snap("n5_passi"); endSession(false);
+  setMascot(2); begin(7); run(2000); snap("n6_passi3"); endSession(false);
+  begin(9); run(500); press(); run(300); snap("n7_conta"); endSession(false);
+  startMode(MODE_PANIC); run(50); CHK(screen == SCR_BREATH); bt = &BREATH[2]; run(3000); press(); press(); press(); press(); run(300); CHK(emergencyActive); snap("n8_emergenza"); run(9000); snap("n9_emergenza2"); endSession(false);
+  setMascot(0); setTheme(false); bleConnected = false; begin(5); run(3000); snap("na_chiaro"); endSession(false); setTheme(true); bleConnected = true;
+  enterSettings(); for (int k = 0; k < SE_UPD; k++) press(); hold(); CHK(screen == SCR_UPDATE); run(500); snap("nb_istruzioni"); press(); CHK(screen == SCR_MAIN);
   pendingCmd = 0x10; run(5); CHK(screen == SCR_UPDATE); { uint8_t p[37] = {1, 0, 0, 0x10}; otaOnCtrl(p, 37); } run(5); CHK(screen == SCR_BLEOTA && otaState == OTA_CONFIRM);
   printf("oob writes: %d, fails: %d\n", g_oob, fails); return fails + g_oob;
 }

@@ -39,7 +39,7 @@ inline void setTheme(bool dark) { darkMode = dark; T = dark ? THEME_DARK : THEME
 // Colore delle 4 modalita' del menu: panico = rosso, ansia = ambra, stress = viola, battito = verde
 inline uint16_t modeColor(uint8_t m) {
   switch (m) { case MODE_PANIC: return T.alert; case MODE_ANXIETY: return T.warn;
-               case MODE_STRESS: return T.violet; default: return T.ok; }
+               case MODE_STRESS: return T.violet; case MODE_PULSE: return T.ok; default: return T.accent; }
 }
 
 // Colore d'accento di ogni tecnica (indice 1..10): anello di avanzamento e puntini

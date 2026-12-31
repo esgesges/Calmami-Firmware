@@ -1,4 +1,4 @@
-# CalmDevice v4.0 — "Make it yours"
+# CalmDevice v5.1 — "Make it yours"
 
 Dispositivo per aiutare chi soffre d'ansia a calmarsi: misura battito e SpO2, e guida esercizi di respirazione e rilassamento
 scegliendo e adattando quelli che funzionano meglio per te. **Non e' un dispositivo medico.**
@@ -6,11 +6,12 @@ scegliendo e adattando quelli che funzionano meglio per te. **Non e' un disposit
 ## Come si usa
 Un solo pulsante: **breve = avanti**, **lungo = conferma/ferma**.
 
-1. **Attacco di panico** — parte da solo dopo 3 secondi se non tocchi nulla; il dispositivo sceglie l'esercizio.
+1. **Attacco di panico** — dopo 3 secondi senza toccare nulla ascolta il battito e, appena lo sente, inizia l'esercizio.
 2. **Attacco d'ansia** — il dispositivo sceglie l'esercizio.
 3. **Stress** — scegli tu uno dei 10 esercizi.
 4. **Battito** — misura live (BPM, SpO2 indicativa, qualita' del segnale).
-5. **Impostazioni** — luminosita', volume del buzzer, tema chiaro/scuro, aggiornamento firmware, azzera "make it yours".
+5. **I tuoi progressi** — quanto cala il battito, cosa ti aiuta di piu', ultime 30 sessioni.
+6. **Opzioni** — battito a riposo, avvio automatico, promemoria, luminosita', volume del buzzer, tema chiaro/scuro, aggiornamento firmware, azzera "make it yours".
 
 Appoggia il dito su uno dei due sensori: il primo battito compare dopo circa 4-5 secondi.
 Durante gli esercizi il battito e' in alto a sinistra; a fine sessione vedi quanto e' cambiato.
@@ -65,3 +66,23 @@ Nell'app: Impostazioni -> Aggiorna via Bluetooth, scegli `calm_device.ino.bin`, 
 - Negli esercizi il battito e' grande, in alto; la mascotte resta al centro.
 - Simbolo Bluetooth in alto a destra, sbarrato se l'app non e' collegata.
 - Aggiornamento solo via Bluetooth: tolto il WiFi, piu' memoria libera.
+
+## Novita' v4.5: funziona anche senza app
+- Configurazione guidata alla prima accensione, con misura del battito a riposo (1 minuto). Si ripete da Opzioni -> Rifai la guida.
+- Attacco di panico: l'esercizio aspetta il primo battito. Se il battito non arriva parte comunque dopo 20 s (35 s con il dito appoggiato); premi per iniziare subito.
+- I tuoi progressi, promemoria (1, 2 o 3 ore), avvio automatico disattivabile, schermo attenuato quando non lo usi.
+- 4 pressioni senza telefono: messaggio di aiuto per chi ti e' vicino.
+
+## Novita' v4.6
+- Due secondi per prepararsi prima di ogni esercizio. L'attacco di panico parte subito, come prima.
+- La guida iniziale presenta anche "make it yours".
+
+## Novita' v5.0
+- Durante gli esercizi vedi l'istruzione successiva e quanti secondi dura, al posto delle frasi motivazionali.
+- Pausa tra un'istruzione e l'altra: 1 secondo nel respiro, 2 secondi negli esercizi guidati. Nessuna pausa nell'attacco di panico.
+- Luminosita' con una schermata tutta sua: premi per +5%, tieni premuto per farla salire e scendere, lascia per salvare.
+- Schermo attenuato: la prima pressione lo riaccende soltanto. La luce sale in modo graduale ma veloce.
+
+## Novita' v5.1
+- Negli esercizi l'ossigenazione (SpO2, indicativa) e' in alto a destra, accanto al battito.
+- Lo schermo si attenua dopo 30 secondi senza pressioni, non solo nel menu principale. Durante esercizi e misure resta acceso.

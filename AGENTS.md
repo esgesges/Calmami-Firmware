@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v4.4
+# AGENTS.md — CalmDevice firmware v5.1
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -36,6 +36,7 @@ PWM (LEDC): ch0,1 = LED verdi; ch2 = LED blu (1 kHz, 8 bit); ch4 = retroillumina
 | `sensors.h` | due MAX30102, regolazione LED, validazione dei risultati, MAX17048 e stato di carica |
 | `adaptive.h` | motore "make it yours" (C++ puro, testato sul PC) |
 | `techniques.h` | dati delle 10 tecniche (testi, fasi, passi) |
+| `history.h` | registro delle sessioni e misura a riposo (C++ puro) |
 | `ble.h` | BLE: Heart Rate standard + servizio CalmDevice |
 | `mascot.h` | mascotte: disegni e frasi |
 | `bleota.h` | aggiornamento firmware via BLE, dall'app |
@@ -49,21 +50,27 @@ Per questo i tipi stanno in `types.h` e la logica negli header.
 ## Interfaccia
 Un solo pulsante: **pressione breve = avanti**, **pressione lunga (>= 0,8 s) = conferma / ferma**.
 
-- **Menu principale** (4 modalita' + Impostazioni), dalla peggiore alla migliore:
-  1. *Attacco di panico* — il programma sceglie da solo un esercizio (adattivo). **Se non si preme nulla, parte da solo dopo 3 s** (conto alla rovescia in basso). Succede una sola volta per accensione; qualsiasi pulsante o comando BLE lo annulla.
+- **Menu principale** (4 modalita' + I tuoi progressi + Opzioni), dalla peggiore alla migliore:
+  1. *Attacco di panico* — il programma sceglie da solo un esercizio (adattivo). **Se non si preme nulla, dopo 3 s si passa all'attesa del battito e poi all'esercizio** (disattivabile in Opzioni). Succede una sola volta per accensione; qualsiasi pulsante o comando BLE lo annulla.
   2. *Attacco d'ansia* — il programma sceglie da solo un esercizio (adattivo).
   3. *Stress* — elenco dei 10 esercizi da scegliere (ritmo standard, non adattivo).
   4. *Battito* — misura live: indicatore BPM, SpO2 (indicativa), qualita' del segnale. Pressione lunga = esci.
-  5. *Impostazioni* — luminosita' (15/30/50/75/100 %), volume buzzer (spento/basso/medio/alto), tema (scuro/chiaro), aggiorna firmware, azzera "make it yours" (richiede conferma con una seconda pressione lunga).
+  5. *I tuoi progressi* — riepilogo e ultime 30 sessioni.
+  6. *Opzioni* — luminosita' (schermata a parte, 5-100 %), volume buzzer (spento/basso/medio/alto), tema (scuro/chiaro), aggiorna firmware, azzera "make it yours" (richiede conferma con una seconda pressione lunga).
 - Durante gli esercizi in alto a sinistra c'e' il BPM (cuore + valore). In alto a destra: fulmine (in carica), percentuale, batteria, punto BLE.
+- **Pausa iniziale (`SCR_READY`, `READY_MS` = 2 s, v4.6)**: prima di ogni esercizio, tranne l'attacco di panico. Lo stato BLE e' gia' 1; la durata si conta da `beginExercise()`. Annullare durante la pausa non registra nulla.
 - Fine sessione completa -> riepilogo (BPM iniziale/finale, variazione). Pressione lunga durante una sessione = stop (torna al menu).
+
+- **Pause tra le istruzioni (v5.0)**: `PHASE_GAP_MS` = 1 s tra le fasi del respiro, `STEP_GAP_MS` = 2 s tra i passi guidati. Mai nell'attacco di panico (`gapMs()`). Durante la pausa `phaseStart`/`stepStart` sono nel futuro (confronti con segno), la nuova istruzione e' in grigio e i secondi sono fermi; il suono segna l'inizio. Le pressioni brevi nella pausa dei passi si ignorano.
+- **Negli esercizi niente frasi motivazionali (v5.0)**: la riga in basso mostra solo l'istruzione successiva con i secondi (`nextLine`; testo breve in `Step.brief`). "Tieni: stop" e' in alto a sinistra.
+- **Luminosita' (`SCR_BRIGHT`, v5.0)**: premi = +5 (dopo 100 riparte da 5); tieni premuto = sale dell'1% ogni 40 ms, fermandosi 0,5 s a 25/50/75; a 100 e a 5 aspetta 1 s e inverte. La pressione lunga regola, quindi si esce da soli: 3 s dopo l'ultima pressione, 8 s se non si tocca nulla. NVS: `blp` (percentuale); la vecchia chiave `bli` si legge solo se `blp` manca. Nella guida iniziale restano i 5 livelli.
 
 ## "Make it yours" (`adaptive.h`)
 Solo per *Attacco di panico* (contesto 0) e *Attacco d'ansia* (contesto 1).
 - Candidati: panico {3, 5, 4}; ansia {4, 5, 1, 6, 2} (id tecniche, vedi `techniques.h`).
 - Si prova prima ogni tecnica mai usata; poi scelta casuale pesata (softmax, T = 0,02) sul punteggio = frazione del BPM iniziale persa al minuto (media mobile esponenziale 0,4, valido solo con >= 60 s e BPM misurati a inizio e fine). L'ultima usata pesa x0,35; peso minimo 0,05 (nessuna tecnica viene mai esclusa).
 - Ritmo (solo tecniche respiratorie 1-5): fattore 0,8..1,3 (passo 0,1), ricerca a scalata: se il recupero peggiora si inverte direzione.
-- Fine sessione (controllata a fine ciclo): BPM filtrato <= obiettivo `min(max(0,8 x iniziale, 60), 95)` mantenuto 20 s dopo almeno 90 s; oppure tempo massimo (panico 8 min, ansia 6 min). Senza BPM validi: durata fissa (panico 3 min, ansia 4 min).
+- Fine sessione (controllata a fine ciclo): BPM filtrato <= obiettivo (senza battito a riposo `min(max(0,8 x iniziale, 60), 95)`; con: `min(max(riposo + 5, riposo + 0,3 x (iniziale - riposo)), 100)`) mantenuto 20 s dopo almeno 90 s; oppure tempo massimo (panico 8 min, ansia 6 min). Senza BPM validi: durata fissa (panico 3 min, ansia 4 min).
 - Cronologia salvata in flash (`Preferences`, chiave `ad`, blob versionato; scartato se versione/dimensione non coincidono). **Nessuna domanda all'utente.**
 - Test: `tests/test_adaptive.cpp` (`g++ -std=c++17 tests/test_adaptive.cpp && ./a.out`).
 
@@ -77,7 +84,7 @@ Solo per *Attacco di panico* (contesto 0) e *Attacco d'ansia* (contesto 1).
 
 ## LED e buzzer
 - Esercizi respiratori: blu = respiro che sale; verdi = espirazione (luminosita' = quanto manca).
-- Battito: verdi = zona (< 100 BPM entrambi, 100-119 uno, oltre spenti).
+- Battito: verdi = zona (< max(100, riposo x 1,25) entrambi, < max(120, riposo x 1,5) uno, oltre spenti).
 - Buzzer (non bloccante, coda di 10 note, volume 0 = silenzio): click sui tasti, tick del conto alla rovescia, melodia di inizio/fine, tick morbido al cambio fase.
 
 ## Bluetooth (BLE)
@@ -87,8 +94,8 @@ Servizio CalmDevice `7a1c0001-5b2e-4f6a-9c3d-2e8f1a4b6c01`:
 - Comando `...0003` (write): `0x01 <id>` avvia tecnica (ritmo standard) · `0x02` stop · **`0x03 <m>` avvia l'esercizio adattivo (1 = panico, 2 = ansia)** · `0x10` modalita' aggiornamento (solo dal menu principale)
 - Comando `0x20`: azzera la cronologia "make it yours".
 - Eventi `...0004` (notify, v4.1): `0x01` fine sessione = `[01, tecnica, contesto(0 manuale/1 panico/2 ansia), motivo|0x80 se emergenza, durata u16 LE, bpm iniziale, bpm finale, spo2 media, eta' u16 LE (secondi da quando e' finita)]` (11 byte; le sessioni concluse senza telefono sono messe in coda in RAM, max 8, e inviate 3 s dopo la connessione) · `0x02` emergenza (ripetuta ogni secondo finche' e' consegnata) · `0x04 [bpm, spo2]` misura live a 1 Hz.
-- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, mascotte 0-5]`. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il tema scritto durante una sessione si applica al ritorno al menu.
-- **Emergenza (v4.1)**: nell'esercizio "attacco di panico" (adattivo, contesto 0) 4 pressioni brevi del pulsante entro 4 s inviano l'evento `0x02`, suonano il buzzer e mostrano "EMERGENZA inviata" (o "Telefono scollegato!" se non c'e' connessione, riprovando ogni secondo). La posizione, l'SMS e la chiamata sono fatti dall'app, non dal firmware.
+- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, mascotte 0-5]`. La luminosita' e' l'indice piu' vicino in `BL_LEVELS`; se l'app riscrive lo stesso indice, il valore fine scelto sul dispositivo resta. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il tema scritto durante una sessione si applica al ritorno al menu.
+- **Emergenza (v4.1)**: nell'esercizio "attacco di panico" (adattivo, contesto 0) 4 pressioni brevi del pulsante entro 4 s inviano l'evento `0x02`, suonano il buzzer e mostrano "EMERGENZA inviata"; se il telefono non c'e' si apre `SCR_HELP` e si riprova ogni secondo. La posizione, l'SMS e la chiamata sono fatti dall'app, non dal firmware.
 L'app Android (`com.calmami`) resta compatibile: nessun comando e' stato rimosso; EVENT e CONFIG sono opzionali per le app piu' vecchie.
 
 ## Come compilare
@@ -126,10 +133,20 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 ## Battito mostrato (v4.4, `BpmStabile` in `sensors.h`)
 - `rawBpm()` = valore grezzo; `combinedBpm()` = quello mostrato e inviato all'app, media degli ultimi 10 s. Il primo valore esce subito: la media non deve MAI ritardare il primo BPM (lo controlla `sens/test_sensor.cpp`).
 - Letture oltre il 12% dalla media ignorate per 3 s (6 s oltre il 30%): poi la media riparte da li'. Se il segnale si perde con il dito appoggiato si tiene l'ultimo valore per 5 s.
-- Negli esercizi il battito e' grande in alto (`bpmStrip`), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
+- Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "4.5") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.2") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v4.5` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.2` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
+
+## Uso senza telefono (v4.5)
+- **Attesa (`SCR_WAIT`)**: il panico (menu, avvio automatico, comando BLE 0x03 1) parte al primo BPM. Non deve mai restare bloccato: parte comunque dopo 20 s senza dito, 35 s con il dito ma senza misura, subito se i sensori mancano o se si preme. Quella pressione conta come prima delle 4 di emergenza. Durante l'attesa lo stato BLE e' ancora 0. L'ansia parte subito come prima.
+- **Configurazione (`SCR_SETUP`, passi in `SetupStep`)**: alla prima accensione finche' `setup` non e' salvato; "dopo" la salta fino al prossimo avvio. Dalla v4.6 `SU_YOURS` presenta "make it yours" dopo le quattro modalita'. In questa fase niente avvio automatico e comandi BLE ignorati.
+- **Riposo (`SCR_REST`, `RestMeter`)**: 60 campioni a 1 Hz, i primi 10 scartati; senza dito si ferma, non riparte. `restBpm` 0 = mai misurato: tutto deve funzionare anche cosi'.
+- **Aiuto (`SCR_HELP`)**: messaggio per chi e' vicino. Ignora le pressioni nei primi 2 s, perche' chi preme a raffica la chiuderebbe. Se il telefono torna, l'emergenza parte comunque.
+- **Registro (`history.h`)**: sessioni da almeno 15 s. Il dispositivo non ha un orologio: ordine si', date no.
+- **Promemoria**: conta dal ritorno al menu o dall'ultimo promemoria, solo a dispositivo acceso e nel menu.
+- **Schermo**: dopo `IDLE_MS` (30 s) senza pressioni scende all'8% nel menu, negli elenchi, nel riepilogo e nella guida (`canDim()`, v5.1); mai durante esercizi, misure, aiuto e aggiornamento; la prima pressione (breve o lunga) lo riaccende soltanto, senza cambiare voce ne' confermare (v5.0). Per il risveglio usare `btnFirm` (30 ms), non `btnHeld`: un disturbo sul pulsante riaccendeva lo schermo. Ogni risveglio e' graduale: `wakeScreen()` / `wakeTick()`, `WAKE_MS` = 400 ms.
+- Chiavi NVS nuove: `rest`, `auto`, `setup`, `rem`, `hl`. Test: `host_test/harness6.cpp`.

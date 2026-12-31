@@ -49,7 +49,9 @@ inline void ledBlue(float x)  { ledWriteFloat(PIN_LED_B, x); }
 inline void ledGreen(float x) { ledWriteFloat(PIN_LED_G1, x); ledWriteFloat(PIN_LED_G2, x); }
 inline void ledsOff() { ledcWrite(PIN_LED_G1, 0); ledcWrite(PIN_LED_G2, 0); ledcWrite(PIN_LED_B, 0); }
 
-// ---------------- Display: livelli di luminosita' selezionabili (%) ----------------
+// ---------------- Display: luminosita' (%) ----------------
+// Sul dispositivo si regola di 1% in 1%. I 5 livelli servono al protocollo BLE (indice 0-4) e alla guida iniziale.
+constexpr uint8_t BL_MIN = 5;
 constexpr uint8_t BL_LEVELS[] = {15, 30, 50, 75, 100};
 constexpr int BL_N = sizeof(BL_LEVELS);
 

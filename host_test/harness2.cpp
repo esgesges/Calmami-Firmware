@@ -36,6 +36,8 @@ static void fakeSensors(int bpm, int spo2, float q, bool finger = true) {
   for (auto *s : ss) { s->ok = true; s->ditoVeloce = finger; s->valido = finger && bpm; s->bpmMostrato = bpm; s->spo2Mostrato = spo2; s->qualita = q; s->misuraPronta = true; s->stato = finger ? PPG_OK : PPG_ATTESA; }
 }
 static void snap(const char *n) { dump(n); }
+// avvia un esercizio e supera la pausa iniziale
+static void begin(uint8_t id) { startSession(id, false, 0); run(READY_MS); }
 #define CHK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } else printf("ok: %s\n", #c); } while (0)
 int main() {
   int fails = 0;
@@ -45,7 +47,8 @@ int main() {
   // 1) avvio automatico dopo 3 s
   bootAutoPending = true; enterMain();
   run(2800); CHK(screen == SCR_MAIN);
-  run(400);  CHK(screen != SCR_MAIN && adaptive && adCtx == 0 && devState == ST_SESSION);
+  run(400);  CHK(screen == SCR_WAIT && devState == ST_IDLE);
+  fakeSensors(120, 96, 0.9f); run(100); CHK(adaptive && adCtx == 0 && devState == ST_SESSION); fakeSensors(0, 0, 0, false);
   // 2) tornando al menu non riparte da solo
   endSession(false); run(5000); CHK(screen == SCR_MAIN && devState == ST_IDLE);
   // 3) una pressione annulla il countdown
@@ -62,10 +65,10 @@ int main() {
   hold(); CHK(screen == SCR_MAIN);
   // 7) stress: scegli esercizio 2 (Respiro 4-7-8)
   mmSel = 2; hold(); CHK(screen == SCR_STRESS);
-  press(); hold(); CHK(screen == SCR_BREATH && tech == 2 && !adaptive);
+  press(); hold(); CHK(screen == SCR_READY && tech == 2 && !adaptive); run(READY_MS); CHK(screen == SCR_BREATH);
   hold(); CHK(screen == SCR_MAIN);
   // 8) una sessione adattiva senza BPM termina a tempo fisso (panico 180 s) e viene registrata senza punteggio
-  fakeSensors(0, 0, 0, false); hist = AdHistory(); startMode(MODE_PANIC);
+  fakeSensors(0, 0, 0, false); hist = AdHistory(); startMode(MODE_PANIC); run(20100); CHK(devState == ST_SESSION);
   uint8_t tp = tech; uint32_t t0 = g_millis; while (screen != SCR_SUMMARY && g_millis - t0 < 600000) run(1000);
   printf("senza BPM: durata %lus, reason=%d tech=%d\n", (unsigned long)sessDur, endReason, tp);
   CHK(screen == SCR_SUMMARY && sessDur >= 180 && sessDur < 260 && hist.t[0][tp].uses == 1 && hist.t[0][tp].scored == 0);
@@ -87,7 +90,7 @@ int main() {
   for (int k = 0; k < 4; k++) { press(60); run(4500); }
   CHK(!emergencyActive); endSession(false);
   // niente emergenza fuori dal panico
-  startMode(MODE_ANXIETY); run(300); for (int k = 0; k < 6; k++) { press(60); run(200); }
+  startMode(MODE_ANXIETY); run(READY_MS + 300); CHK(screen != SCR_READY); for (int k = 0; k < 6; k++) { press(60); run(200); }
   CHK(!emergencyActive); endSession(false);
   // telefono scollegato: sessione in coda e poi inviata alla riconnessione; emergenza ritentata
   bleConnected = false; bleConnectedAt = 0; pendN = 0;
@@ -100,20 +103,20 @@ int main() {
   CHK(pendN == 0 && eventChar->last.size() == 11 && (eventChar->last[9] | (eventChar->last[10] << 8)) == 0);
   // impostazioni dall'app
   enterMain(); pendingCfgVal[0] = 1; pendingCfgVal[1] = 3; pendingCfgVal[2] = 0; pendingCfg = true; run(5);
-  CHK(blIdx == 1 && buzVol == 3 && !darkMode);
-  pendingCfgVal[0] = 9; pendingCfg = true; run(5); CHK(blIdx == 1);
-  pendingCfgVal[0] = 4; pendingCfgVal[1] = 2; pendingCfgVal[2] = 1; pendingCfg = true; run(5); CHK(blIdx == 4 && buzVol == 2 && darkMode);
+  CHK(blPct == 30 && buzVol == 3 && !darkMode);
+  pendingCfgVal[0] = 9; pendingCfg = true; run(5); CHK(blPct == 30);
+  pendingCfgVal[0] = 4; pendingCfgVal[1] = 2; pendingCfgVal[2] = 1; pendingCfg = true; run(5); CHK(blPct == 100 && buzVol == 2 && darkMode);
   // reset da app
   hist.t[0][3].uses = 5; pendingParam = 0; pendingCmd = 0x20; run(5); CHK(hist.t[0][3].uses == 0);
   // 9) schermate tema chiaro
   setTheme(false);
   enterMain(); bootAutoPending = false; drawMainFooter(); snap("30_light_main");
   fakeSensors(96, 98, 0.9f); enterPulse(); run(5000); snap("31_light_pulse");
-  startSession(2, false, 0); run(3000); snap("32_light_breath478"); endSession(false);
-  startSession(8, false, 0); run(500); snap("33_light_scan"); endSession(false);
-  startSession(1, false, 0); fakeSensors(118, 96, 0.9f); run(4500); snap("34_light_box");
+  begin(2); run(3000); snap("32_light_breath478"); endSession(false);
+  begin(8); run(500); snap("33_light_scan"); endSession(false);
+  begin(1); fakeSensors(118, 96, 0.9f); run(4500); snap("34_light_box");
   endSession(false);
-  startMode(MODE_ANXIETY); run(200); smoothBpm = 98; lastBpm = 98; startBpm = 118; endReason = 2; sessStart = g_millis - 123000; endSession(true); snap("35_light_summary");
+  startMode(MODE_ANXIETY); run(READY_MS + 200); smoothBpm = 98; lastBpm = 98; startBpm = 118; endReason = 2; sessStart = g_millis - 123000; endSession(true); snap("35_light_summary");
   setTheme(true);
   printf("oob writes: %d, fails: %d\n", g_oob, fails);
   return fails;

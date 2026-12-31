@@ -267,7 +267,7 @@ void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float
 }
 
 // ======================= Frasi =======================
-// Solo ASCII. Nei fumetti piccoli max 2 righe da ~126 px, nelle frasi di respiro una riga da ~230 px
+// Solo nel menu: negli esercizi niente frasi, solo istruzioni. ASCII, max 2 righe da ~126 px
 // (lo controlla il test in host_test). Neutre nel genere e senza promesse ("passera' tra poco").
 const char *MASCOT_SAY[MASCOT_N][3] = {
   {"Le nuvole\npassano", "Che tempo fa\nli' dentro?", "Oggi volo\nbassa bassa"},
@@ -276,9 +276,5 @@ const char *MASCOT_SAY[MASCOT_N][3] = {
   {"Segui la\ncorrente", "Fluttuo qui\ncon te", "Senza fretta,\ncome il mare"},
   {"Basta una\npiccola luce", "Ti scaldo\nun po'?", "Resto accesa\nper te"},
   {"Io, far paura?\nMacche'!", "Ci sono, anche\nin silenzio", "Fluttuare\nrilassa molto"}};
-const char *SAY_MENU[5] = {
-  "Partiamo\nsubito", "Rallentiamo\ninsieme", "Scegli tu\nl'esercizio", "Ascolto il\ntuo battito", "Luci, suoni\ne mascotte"};
-constexpr uint8_t SAY_BREATH_N = 8;
-const char *SAY_BREATH[SAY_BREATH_N] = {
-  "Respira con me", "Sono qui con te", "Piano, senza fretta", "Un respiro alla volta",
-  "Spalle morbide", "Senti i piedi a terra", "Va bene cosi'", "Continuiamo insieme"};
+const char *SAY_MENU[6] = {
+  "Partiamo\nsubito", "Rallentiamo\ninsieme", "Scegli tu\nl'esercizio", "Ascolto il\ntuo battito", "Guarda quanta\nstrada fatta", "Luci, suoni\ne mascotte"};

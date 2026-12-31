@@ -12,6 +12,8 @@ g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness2.cpp gfx/src/Ada
 g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness3.cpp gfx/src/Adafruit_GFX.cpp -o /tmp/host3 && /tmp/host3
 g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness4.cpp gfx/src/Adafruit_GFX.cpp -o /tmp/host4 && /tmp/host4
 g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness5.cpp gfx/src/Adafruit_GFX.cpp -o /tmp/host5 && /tmp/host5
+g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness6.cpp gfx/src/Adafruit_GFX.cpp -o /tmp/host6 && /tmp/host6
+g++ -std=c++17 -O1 -w -DARDUINO=100 -I stubs -I gfx/src harness7.cpp gfx/src/Adafruit_GFX.cpp -o /tmp/host7 && /tmp/host7
 python3 -c "
 from PIL import Image
 import glob

@@ -89,8 +89,14 @@ inline int adChoose(const AdHistory& h, int ctx, AdRng& rng) {
   return c[n - 1];
 }
 
-// BPM obiettivo: 20% sotto quello iniziale, ma tra 60 e 95
-inline float adTargetBpm(float startBpm) {
+// BPM obiettivo. Con il battito a riposo (rest > 0): recuperare il 70% della distanza dal proprio riposo, mai sotto riposo + 5.
+// Senza: 20% sotto quello iniziale, ma tra 60 e 95.
+inline float adTargetBpm(float startBpm, float rest = 0) {
+  if (rest > 0) {
+    float t = rest + 0.3f * (startBpm - rest);
+    if (t < rest + 5) t = rest + 5;
+    return t > 100 ? 100 : t;
+  }
   float t = startBpm * 0.8f;
   if (t < 60) t = 60;
   if (t > 95) t = 95;
