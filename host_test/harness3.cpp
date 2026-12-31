@@ -50,7 +50,7 @@ int main() {
   g_millis = 5000; uiSetup();
   for (int m = 0; m < MASCOT_N; m++) { char q[40]; snprintf(q, 40, "Ciao, sono %s!", MASCOT_NAME[m]); fit(q, F_SM, 212); for (auto s : MASCOT_SAY[m]) fit(s, F_SM, MB_W - 10); }
   for (auto s : SAY_MENU) fit(s, F_SM, MB_W - 10);
-  for (auto s : {"Premi: avanti\nTieni: OK", "Panico tra 3 s\nPremi: annulla", "Ho bisogno di\nuna ricarica", "Il battito\ne' sceso!", "Va bene cosi'.\nCi hai provato", "Fatto!\nOttimo lavoro"}) fit(s, F_SM, MB_W - 10);
+  for (auto s : {"Premi: avanti\nTieni: OK", "Panico tra 3 s\nPremi: annulla", "Ho bisogno di\nuna ricarica", "Il battito\ne' sceso!", "Un passo\nalla volta", "Fatto!\nOttimo lavoro"}) fit(s, F_SM, MB_W - 10);
   CHK(fitErr == 0);
   gaugePresent = true; batteriaOK = true; batteriaPercento = 60; bleStart("test"); bleConnected = true;
   fakeSensors(0, 0, 0, false); s1.ok = s2.ok = true;

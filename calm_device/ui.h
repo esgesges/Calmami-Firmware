@@ -22,7 +22,7 @@
 #include "history.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "5.1"
+#define FW_VERSION "5.2"
 #endif
 
 // ======================= Configurazione =======================
@@ -37,6 +37,9 @@ constexpr uint32_t PHASE_GAP_MS  = 1000;          // pausa tra una fase e l'altr
 constexpr uint32_t STEP_GAP_MS   = 2000;          // pausa tra un passo e l'altro degli esercizi guidati (non nel panico)
 constexpr uint32_t IDLE_MS       = 30000;         // senza pressioni per questo tempo lo schermo si attenua (non negli esercizi)
 constexpr uint32_t WAKE_MS       = 400;           // risveglio dello schermo: la luce sale in questo tempo
+constexpr uint32_t FADE_OUT_MS   = 70;            // cambio di schermata: la luce scende (attesa bloccante, tenerla breve)...
+constexpr uint32_t FADE_IN_MS    = 220;           // ...e risale mentre la nuova schermata e' gia' disegnata
+constexpr uint32_t LIST_MS       = 150;           // spostamento della selezione negli elenchi
 constexpr uint32_t BTN_LONG_MS   = 800;
 
 // ======================= Display e testo =======================
@@ -53,6 +56,14 @@ const GFXfont *F_SM  = &FreeSans9pt7b;
 const GFXfont *F_MD  = &FreeSans12pt7b;
 const GFXfont *F_MDB = &FreeSansBold12pt7b;
 const GFXfont *F_XL  = &FreeSansBold24pt7b;
+
+// Area di disegno fuori schermo che riusa la memoria del canvas (max CV x CV pixel): si disegna, poi si invia tutta insieme,
+// senza sfarfallio. Usarla e inviarla subito: ogni altro disegno nel canvas la sovrascrive.
+struct SharedCv : public GFXcanvas16 {
+  SharedCv(int w, int h) : GFXcanvas16(w, h, false) { buffer = canvas->getBuffer(); }
+  void push(int x, int y) { tft.drawRGBBitmap(x, y, buffer, width(), height()); }
+};
+inline bool shareOk(int w, int h) { return canvas && canvas->getBuffer() && w * h <= CV * CV; }
 
 // Testo centrato in verticale su cy. x = bordo sinistro, centro o destro secondo "al".
 // Se clrW > 0 si pulisce prima un rettangolo clrW x clrH con clrCol.
@@ -72,6 +83,12 @@ void txtG(Adafruit_GFX &g, const char *s, int x, int cy, Al al, const GFXfont *f
   g.print(s);
 }
 void txt(const char *s, int x, int cy, Al al, const GFXfont *f, uint8_t sz, uint16_t fg, int clrW, int clrH) {
+  if (clrW > 0 && shareOk(clrW, clrH)) {           // sostituisce il testo precedente in un colpo solo
+    const int left = al == AL_C ? x - clrW / 2 : al == AL_R ? x - clrW : x, top = cy - clrH / 2;
+    SharedCv c(clrW, clrH); c.fillScreen(COL_BG);
+    txtG(c, s, x - left, cy - top, al, f, sz, fg, 0, 0, COL_BG);
+    c.push(left, top); return;
+  }
   txtG(tft, s, x, cy, al, f, sz, fg, clrW, clrH, COL_BG);
 }
 int textW(const char *s, const GFXfont *f, uint8_t sz) {
@@ -187,6 +204,31 @@ void renderGauge(float frac, uint16_t col) {
   if (frac > 0) cap(225.0f + fillDeg, col);
 }
 
+// ======================= Testo in dissolvenza =======================
+// Si ridisegnano le stesse lettere con un colore sempre piu' vicino a quello finale: niente da cancellare, niente sfarfallio.
+enum : uint8_t { TF_MAIN, TF_LABEL, TF_FOOT, TF_N };
+struct TextFade { char s[96]; int16_t cx, cy; const GFXfont *f; uint16_t a, b; uint32_t t0, dur; bool on; };
+TextFade tf[TF_N];
+inline float smooth01(float t) { t = constrain(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+void fadeText(uint8_t i, const char *s, int cx, int cy, const GFXfont *f, uint16_t from, uint16_t to, uint32_t dur = 260) {
+  TextFade &t = tf[i];
+  strncpy(t.s, s, sizeof(t.s) - 1); t.s[sizeof(t.s) - 1] = 0;
+  t.cx = cx; t.cy = cy; t.f = f; t.a = from; t.b = to; t.t0 = millis(); t.dur = dur; t.on = true;
+}
+void fadeTextStop() { for (auto &t : tf) t.on = false; }
+void fadeTextTick() {
+  static uint32_t last = 0;
+  const uint32_t now = millis();
+  if (now - last < 25) return;
+  last = now;
+  for (auto &t : tf) {
+    if (!t.on) continue;
+    const float k = smooth01((now - t.t0) / (float)t.dur);
+    drawLines(t.s, t.cx, t.cy, t.f, lerp565(t.a, t.b, (uint8_t)(k * 255)));
+    if (k >= 1.0f) t.on = false;
+  }
+}
+
 bool canvasOk() { return canvas && canvas->getBuffer(); }
 void pushCanvas() { if (canvasOk()) tft.drawRGBBitmap(CV_X, cvY, canvas->getBuffer(), CV, CV); }
 
@@ -218,14 +260,23 @@ bool mascotDue(uint32_t every) {                  // limita i fotogrammi delle a
   last = millis(); return true;
 }
 // Fumetto con la punta a sinistra (la mascotte sta a sinistra)
-void bubble(int x, int y, int w, int h, const char *s) {
-  tft.fillRect(x - 8, y, w + 8, h, COL_BG);
-  tft.fillRoundRect(x, y, w, h, 12, COL_CARD);
-  tft.fillTriangle(x - 7, y + h / 2 + 6, x + 1, y + h / 2 - 6, x + 1, y + h / 2 + 6, COL_CARD);
-  char buf[64]; strncpy(buf, s, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
-  char *l2 = strchr(buf, '\n'); if (l2) *l2++ = 0;
-  txt(buf, x + w / 2, y + h / 2 - (l2 ? 11 : 0), AL_C, F_SM, 1, COL_TEXT, 0, 0);
-  if (l2) txt(l2, x + w / 2, y + h / 2 + 11, AL_C, F_SM, 1, COL_TEXT, 0, 0);
+void bubble(int x, int y, int w, int h, const char *s, bool fade = true) {
+  if (shareOk(w + 8, h)) {
+    SharedCv c(w + 8, h); c.fillScreen(COL_BG);
+    c.fillRoundRect(8, 0, w, h, 12, COL_CARD);
+    c.fillTriangle(1, h / 2 + 6, 9, h / 2 - 6, 9, h / 2 + 6, COL_CARD);
+    c.push(x - 8, y);
+  }
+  if (fade) fadeText(TF_MAIN, s, x + w / 2, y + h / 2, F_SM, COL_CARD, COL_TEXT);
+  else { tf[TF_MAIN].on = false; drawLines(s, x + w / 2, y + h / 2, F_SM, COL_TEXT); }
+}
+// Fumetto grande con la punta in basso (la mascotte sta sotto); il testo appare dopo
+void speech(int y, int h) {
+  SharedCv c(240, h + 14);
+  if (!shareOk(240, h + 14)) return;
+  c.fillScreen(COL_BG);
+  c.fillRoundRect(14, 2, 212, h, 16, COL_CARD); c.fillTriangle(110, h + 1, 130, h + 1, 120, h + 12, COL_CARD);
+  c.push(0, y - 2);
 }
 void say(int x, int y, int w, int h, const char *s) { bubble(x, y, w, h, s); startTalk(s); }
 
@@ -290,6 +341,7 @@ void topBarUpdate() {
 }
 
 // ======================= Pulsante =======================
+uint32_t btnT0 = 0; bool btnLong = false;          // inizio della pressione; pressione lunga gia' riconosciuta
 bool btnHeld = false, btnFirm = false;             // btnFirm: premuto da almeno 30 ms, quindi non un disturbo
 BtnEvent pollButton() {
   static bool down = false, longSent = false;
@@ -305,7 +357,7 @@ BtnEvent pollButton() {
     down = false; tRel = now;
     if (!longSent && now - t0 >= 30) ev = BTN_SHORT;
   }
-  btnHeld = down; btnFirm = down && now - t0 >= 30;
+  btnT0 = t0; btnLong = longSent; btnHeld = down; btnFirm = down && now - t0 >= 30;
   return ev;
 }
 
@@ -320,16 +372,18 @@ uint8_t remIdx = 0;                                // promemoria: 0 spento, poi 
 constexpr uint8_t REM_N = 4;
 bool    dimmed = false;                            // schermo attenuato perche' nessuno lo usa
 constexpr float DIM_LEVEL = 8.0f;
-bool    waking = false; uint32_t wakeT0 = 0;      // risveglio in corso
 uint32_t lastUse = 0;                             // ultima pressione o cambio di schermata
-void applyBrightness() { dimmed = waking = false; backlightSetLevel((float)blPct); }
-void wakeTick() {
-  if (!waking) return;
-  const uint32_t el = millis() - wakeT0;
-  if (el >= WAKE_MS) { applyBrightness(); return; }
-  const float from = min(DIM_LEVEL, (float)blPct);
-  backlightSetLevel(from + (blPct - from) * el / WAKE_MS);
+// Ogni cambio di luce passa da qui. lightTick() la porta gradualmente al valore richiesto.
+float   blNow = 0, blA = 0, blB = 0; uint32_t blT0 = 0, blDur = 0; bool fading = false;
+void setLight(float v) { blNow = v; backlightSetLevel(v); }
+void fadeLight(float to, uint32_t ms) { blA = blNow; blB = to; blT0 = millis(); blDur = ms; fading = true; }
+void lightTick() {
+  if (!fading) return;
+  const uint32_t el = millis() - blT0;
+  if (el >= blDur) { fading = false; setLight(blB); }
+  else setLight(blA + (blB - blA) * smooth01(el / (float)blDur));
 }
+void applyBrightness() { dimmed = fading = false; setLight((float)blPct); }
 void saveBrightness() { prefs.putUChar("blp", blPct); }
 uint8_t blNearest() {                             // indice 0-4 piu' vicino, per l'app
   uint8_t k = 0;
@@ -395,6 +449,83 @@ bool     emergencyActive = false, emergencySent = false; uint32_t emgRetryAt = 0
 float    spo2Acc = 0; int spo2N = 0;               // SpO2 media della sessione
 bool     themePending = false, themeWant = true;   // tema chiesto dall'app durante una sessione
 
+// ======================= Cambio di schermata =======================
+int holdW = 0; bool liOn = false;
+// Pulisce lo schermo. Con fade la luce scende, si disegna al buio e poi risale. Senza fade e' immediato: nel panico e nell'aiuto.
+void wipe(bool fade = true) {
+  liOn = false; holdW = 0; fadeTextStop();
+  if (fade && blNow > 0) {
+    const float a = blNow; const uint32_t t0 = millis(); uint32_t el;
+    while ((el = millis() - t0) < FADE_OUT_MS) { setLight(a * (1.0f - el / (float)FADE_OUT_MS)); buzzerTick(); delay(4); }
+    setLight(0);
+  }
+  tft.fillScreen(COL_BG); topBarReset();
+  if (!dimmed && (fade || !fading)) fadeLight((float)blPct, FADE_IN_MS);
+}
+// Linea in alto che cresce mentre si tiene premuto: si capisce che la pressione lunga sta arrivando
+void holdTick(bool show) {
+  int w = 0;
+  if (show && btnHeld && !btnLong) {
+    const int32_t el = (int32_t)(millis() - btnT0) - 200;
+    if (el > 0) w = (int)min(240L, (long)(240L * el / (int32_t)(BTN_LONG_MS - 200)));
+  }
+  if (w > holdW) tft.fillRect(holdW, 0, w - holdW, 2, COL_ACCENT);
+  else if (w < holdW) tft.fillRect(w, 0, holdW - w, 2, COL_BG);
+  holdW = w;
+}
+
+// ======================= Elenchi =======================
+// Righe disegnate fuori schermo. k 0..1 = quanto la riga e' selezionata: cambiando voce il colore passa dall'una all'altra
+// e, se serve, l'elenco scorre. Una nuova pressione conclude subito l'animazione in corso.
+struct ListUI { int n, vis, y0, step, pad, yEnd; bool bar; void (*row)(Adafruit_GFX &g, int i, int y, float k); };
+const ListUI *li = nullptr; int liFrom = 0, liTo = 0, liTopA = 0, liTopB = 0; uint32_t liT0 = 0, liLast = 0;
+void listPaint(const ListUI &L, int ya, int yb, float top, int from, int to, float e) {
+  if (!shareOk(240, 120)) return;
+  yb = min(yb, L.yEnd);
+  for (int y = ya; y < yb; y += 120) {
+    const int h = min(120, yb - y);
+    SharedCv c(240, h); c.fillScreen(COL_BG);
+    for (int i = 0; i < L.n; i++) {
+      const int ry = L.y0 + (int)lroundf((i - top) * L.step) - y;
+      if (ry >= h || ry + L.step <= 0) continue;
+      L.row(c, i, ry, i == to ? e : i == from ? 1.0f - e : 0.0f);
+    }
+    if (L.bar) {
+      const int th = L.vis * L.step - 6, thumb = th * L.vis / L.n;
+      c.fillRoundRect(233, L.y0 - y, 3, th, 1, COL_TRACK);
+      c.fillRoundRect(233, L.y0 - y + (int)((th - thumb) * top / (L.n - L.vis)), 3, thumb, 1, COL_ACCENT);
+    }
+    c.push(0, y);
+  }
+}
+void listDraw(const ListUI &L, int sel, int top) { liOn = false; listPaint(L, L.y0 - L.pad, L.yEnd, top, sel, sel, 1); }
+void listRow(const ListUI &L, int i, int sel, int top) {
+  if (i < top || i >= top + L.vis) return;
+  const int y = L.y0 - L.pad + (i - top) * L.step;
+  listPaint(L, y, y + L.step, top, sel, sel, 1);
+}
+void listMove(const ListUI &L, int from, int to, int topA, int topB) {
+  if (liOn && li == &L) listDraw(L, liTo, liTopB);
+  li = &L; liFrom = from; liTo = to; liTopA = topA; liTopB = topB; liT0 = millis(); liLast = 0; liOn = true;
+}
+void listTick() {
+  if (!liOn) return;
+  const uint32_t now = millis();
+  if (now - liLast < 16) return;
+  liLast = now;
+  const float e = smooth01((now - liT0) / (float)LIST_MS);
+  const ListUI &L = *li;
+  if (liTopA != liTopB) listPaint(L, L.y0 - L.pad, L.yEnd, liTopA + (liTopB - liTopA) * e, liFrom, liTo, e);
+  else for (int i : {liFrom, liTo}) {
+    const int y = L.y0 - L.pad + (i - liTopA) * L.step;
+    listPaint(L, y, y + L.step, liTopA, liFrom, liTo, e);
+  }
+  if (e >= 1.0f) liOn = false;
+}
+// Piccolo saltello della mascotte quando si preme
+uint32_t popAt = 0;
+float popScale(float amp) { const float k = (millis() - popAt) / 320.0f; return k < 1.0f ? 1.0f + amp * sinf(k * 3.14159f) : 1.0f; }
+
 // ======================= Menu principale =======================
 constexpr int MM_N = 6, MM_Y0 = 30, MM_STEP = 34, MM_H = 31;
 constexpr int MB_X = 100, MB_Y = 236, MB_W = 134, MB_H = 56;     // fumetto; la mascotte sta a sinistra
@@ -403,24 +534,20 @@ const char *MODE_NAME[5] = {"Attacco di panico", "Attacco d'ansia", "Stress", "B
 uint32_t remAt = 0;                               // ultimo momento in cui il dispositivo e' stato usato
 int mmSel = 0; int mmShownSec = -1; int mmBarW = -1;
 
-void drawMainRow(int i) {
-  const bool sel = (i == mmSel);
+void mainRow(Adafruit_GFX &g, int i, int y, float k) {
+  const uint8_t a = (uint8_t)(k * 255);
   if (i < MM_N - 1) {
-    const int y = MM_Y0 + i * MM_STEP;
-    tft.fillRect(0, y - 2, 240, MM_STEP, COL_BG);
-    const uint16_t mc = modeColor(i);
-    const uint16_t bg = sel ? mc : COL_CARD, fg = sel ? onColor(mc) : COL_TEXT;
-    tft.fillRoundRect(10, y, 220, MM_H, 12, bg);
-    tft.fillCircle(32, y + MM_H / 2, 10, sel ? onColor(mc) : mc);
-    tft.fillCircle(32, y + MM_H / 2, 4, sel ? mc : COL_CARD);
-    txt(MODE_NAME[i], 54, y + MM_H / 2, AL_L, F_SM, 1, fg, 0, 0);
+    const uint16_t col = modeColor(i), bg = lerp565(COL_CARD, col, a);
+    g.fillRoundRect(10, y, 220, MM_H, 12, bg);
+    g.fillCircle(32, y + MM_H / 2, 10, lerp565(col, onColor(col), a));
+    g.fillCircle(32, y + MM_H / 2, 4, bg);
+    txtG(g, MODE_NAME[i], 54, y + MM_H / 2, AL_L, F_SM, 1, lerp565(COL_TEXT, onColor(col), a), 0, 0, COL_BG);
   } else {
-    const int y = MM_Y0 + (MM_N - 1) * MM_STEP;
-    tft.fillRect(0, y - 2, 240, 29, COL_BG);
-    tft.fillRoundRect(10, y, 220, 26, 13, sel ? COL_ACCENT : COL_CARD);
-    txt("Opzioni", 120, y + 13, AL_C, F_SM, 1, sel ? onColor(COL_ACCENT) : COL_MUTED, 0, 0);
+    g.fillRoundRect(10, y, 220, 26, 13, lerp565(COL_CARD, COL_ACCENT, a));
+    txtG(g, "Opzioni", 120, y + 13, AL_C, F_SM, 1, lerp565(COL_MUTED, onColor(COL_ACCENT), a), 0, 0, COL_BG);
   }
 }
+const ListUI MAIN_LIST = {MM_N, MM_N, MM_Y0, MM_STEP, 2, 229, false, mainRow};
 void mainSay(const char *s, uint32_t holdMs) { say(MB_X, MB_Y, MB_W, MB_H, s); mmSayAt = millis() + holdMs; }
 void drawMainFooter() {
   tft.fillRect(MB_X - 8, 294, 148, 26, COL_BG);
@@ -436,7 +563,7 @@ void mainCountdownTick() {
     if (mmShownSec != -1) buzzCount();
     mmShownSec = sec;
     char b[40]; snprintf(b, sizeof b, "Panico tra %d s\nPremi: annulla", sec);
-    bubble(MB_X, MB_Y, MB_W, MB_H, b);
+    bubble(MB_X, MB_Y, MB_W, MB_H, b, false);
   }
   int w = (int)((long)MB_W * left / AUTO_PANIC_MS);
   if (w != mmBarW) {
@@ -447,8 +574,8 @@ void mainCountdownTick() {
 }
 // Schermo attenuato -> luminosita' scelta, in modo graduale. Azzera anche l'attesa del sonno.
 void wakeScreen() {
-  dimmed = false; waking = true; wakeT0 = millis();
-  lastUse = mmSayAt = wakeT0; mmSayN = 2;         // la mascotte ricorda i comandi
+  dimmed = false; fadeLight((float)blPct, WAKE_MS);
+  lastUse = mmSayAt = millis(); mmSayN = 2;         // la mascotte ricorda i comandi
 }
 // Mascotte nel menu: respira, parla ogni tanto e si addormenta quando lo schermo si attenua
 void mainMascotTick() {
@@ -466,15 +593,15 @@ void mainMascotTick() {
     else mainSay(MASCOT_SAY[mascot][(now / 1000 + mmSayN) % 3], 9000);
     wasSleepy = sleepy; mmSayN++;
   }
-  if (mascotDue(sleepy ? 120 : 60)) mascotBox(2, 230, 88, 88, 0.74f, idleBreath(), sleepy ? 0.0f : 0.45f);
+  if (mascotDue(sleepy ? 120 : 60)) mascotBox(2, 230, 88, 88, 0.70f * popScale(0.07f), idleBreath(), sleepy ? 0.0f : 0.45f);
 }
 void enterMain() {
   if (themePending) { setTheme(themeWant); themePending = false; }
   if (dimmed) wakeScreen();
   screen = SCR_MAIN; mmSel = 0; remAt = millis();
   ledsOff();
-  tft.fillScreen(COL_BG); topBarReset();
-  for (int i = 0; i < MM_N; i++) drawMainRow(i);
+  wipe();
+  listDraw(MAIN_LIST, mmSel, 0);
   drawMainFooter();
   if (bootAutoPending) autoStartAt = millis() + AUTO_PANIC_MS;
 }
@@ -490,7 +617,7 @@ void mainInput(BtnEvent b) {
   if (b == BTN_SHORT) {
     buzzClick();
     int old = mmSel; mmSel = (mmSel + 1) % MM_N;
-    drawMainRow(old); drawMainRow(mmSel);
+    listMove(MAIN_LIST, old, mmSel, 0, 0); popAt = millis();
     mainSay(SAY_MENU[mmSel], 4000); mmSayN = 2;            // poi ricorda i comandi
   } else {
     (void)wasAuto;
@@ -502,31 +629,21 @@ void mainInput(BtnEvent b) {
 // ======================= Stress: scelta esercizio =======================
 constexpr int ST_N = 11, ST_VIS = 6, ST_Y0 = 40, ST_STEP = 38;
 int stSel = 0, stTop = 0;
-void drawStressRow(int r) {
-  int idx = stTop + r, y = ST_Y0 + r * ST_STEP;
-  tft.fillRect(0, y - 3, 230, ST_STEP, COL_BG);
-  if (idx >= ST_N) return;
-  bool sel = (idx == stSel);
-  uint16_t tc = idx < 10 ? techColor(idx + 1) : COL_ACCENT;
-  tft.fillRoundRect(10, y, 212, 32, 10, sel ? tc : COL_CARD);
-  tft.fillCircle(30, y + 16, 11, sel ? onColor(tc) : tc);
+void stressRow(Adafruit_GFX &g, int idx, int y, float k) {
+  const uint8_t a = (uint8_t)(k * 255);
+  const uint16_t tc = idx < 10 ? techColor(idx + 1) : COL_ACCENT, on = onColor(tc);
+  g.fillRoundRect(10, y, 212, 32, 10, lerp565(COL_CARD, tc, a));
+  g.fillCircle(30, y + 16, 11, lerp565(tc, on, a));
   char num[12];
   if (idx < 10) snprintf(num, sizeof num, "%d", idx + 1); else strcpy(num, "<");
-  txt(num, 30, y + 16, AL_C, F_SM, 1, sel ? tc : onColor(tc), 0, 0);
-  txt(idx < 10 ? NAMES[idx] : "Indietro", 50, y + 16, AL_L, F_SM, 1, sel ? onColor(tc) : COL_TEXT, 0, 0);
+  txtG(g, num, 30, y + 16, AL_C, F_SM, 1, lerp565(on, tc, a), 0, 0, COL_BG);
+  txtG(g, idx < 10 ? NAMES[idx] : "Indietro", 50, y + 16, AL_L, F_SM, 1, lerp565(COL_TEXT, on, a), 0, 0, COL_BG);
 }
-void drawStressScroll() {
-  const int ty = ST_Y0, th = ST_VIS * ST_STEP - 6;
-  tft.fillRect(230, ty - 3, 10, th + 6, COL_BG);
-  tft.fillRoundRect(233, ty, 3, th, 1, COL_TRACK);
-  int thumb = th * ST_VIS / ST_N;
-  int off = (th - thumb) * stTop / (ST_N - ST_VIS);
-  tft.fillRoundRect(233, ty + off, 3, thumb, 1, COL_ACCENT);
-}
-void drawStress() { for (int r = 0; r < ST_VIS; r++) drawStressRow(r); drawStressScroll(); }
+const ListUI STRESS_LIST = {ST_N, ST_VIS, ST_Y0, ST_STEP, 3, ST_Y0 - 3 + ST_VIS * ST_STEP, true, stressRow};
+void drawStress() { listDraw(STRESS_LIST, stSel, stTop); }
 void enterStress() {
   screen = SCR_STRESS; stSel = 0; stTop = 0;
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   txt("Stress", 14, 16, AL_L, F_MDB, 1, COL_VIOLET, 0, 0);
   txt("Premi: avanti  Tieni: OK", 120, 306, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawStress();
@@ -534,10 +651,11 @@ void enterStress() {
 void stressInput(BtnEvent b) {
   if (b == BTN_SHORT) {
     buzzClick();
+    const int old = stSel, oldTop = stTop;
     stSel = (stSel + 1) % ST_N;
     if (stSel < stTop) stTop = stSel;
     if (stSel >= stTop + ST_VIS) stTop = stSel - ST_VIS + 1;
-    drawStress();
+    listMove(STRESS_LIST, old, stSel, oldTop, stTop);
   } else if (b == BTN_LONG) {
     buzzSelect();
     if (stSel == ST_N - 1) enterMain(); else startSession(stSel + 1, false, 0);
@@ -551,25 +669,25 @@ int   lastHeartR = -1; uint16_t lastHeartC = 0;
 const char *shownStatus = nullptr; uint32_t pulseEnter = 0; int shownLeds = -1;
 
 const char *pulseStatus() {
-  if (!s1.ok && !s2.ok) return "Errore sensore";
+  if (!s1.ok && !s2.ok) return "Non trovo i sensori";
   if (!anyFinger())     return "Appoggia il dito";
   if (combinedBpm())    return "";
   PPGStato st = PPG_ATTESA;
   if (sensorUsable(s1) && s1.misuraPronta) st = s1.stato;
   else if (sensorUsable(s2) && s2.misuraPronta) st = s2.stato;
   switch (st) {
-    case PPG_SATURO:    return "Segnale saturo";
-    case PPG_DEBOLE:    return "Segnale debole";
-    case PPG_INSTABILE: return "Stai fermo...";
+    case PPG_SATURO:    return "Mi sto regolando...";
+    case PPG_DEBOLE:    return "Sposta un po' il dito";
+    case PPG_INSTABILE: return "Tieni fermo il dito";
     default:            return "Ti ascolto...";
   }
 }
 void drawPill(const char *s, uint16_t col) {
-  tft.fillRect(0, 290, 240, 28, COL_BG);
-  if (!s[0]) return;
-  int w = textW(s, F_SM, 1) + 28;
-  tft.fillRoundRect(120 - w / 2, 292, w, 24, 12, COL_CARD);
-  txt(s, 120, 304, AL_C, F_SM, 1, col, 0, 0);
+  if (!shareOk(240, 28)) return;
+  const int w = textW(s, F_SM, 1) + 28;
+  SharedCv c(240, 28); c.fillScreen(COL_BG);
+  if (s[0]) { c.fillRoundRect(120 - w / 2, 2, w, 24, 12, COL_CARD); txtG(c, s, 120, 14, AL_C, F_SM, 1, col, 0, 0, COL_BG); }
+  c.push(0, 290);
 }
 void drawPulseCards() {
   const int y = 238, h = 48;
@@ -602,7 +720,7 @@ void updatePulseCards() {
 void enterPulse() {
   screen = SCR_PULSE; cvY = 34; pulseEnter = millis();
   ledsOff();
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   txt("Battito", 14, 15, AL_L, F_SM, 1, COL_OK, 0, 0);
   drawPulseCards();
   shownBpm = -1; renderedFrac = -1.0f; gaugeFrac = 0; shownStatus = nullptr; lastHeartR = -1; shownLeds = -1;
@@ -673,7 +791,7 @@ void pulseTick(BtnEvent b) {
     const char *st = pulseStatus();
     uint16_t col = COL_MUTED;
     if (now - pulseEnter < 4000) { st = "Tieni premuto: esci"; col = COL_ACCENT; }
-    else if (!st[0]) st = "SpO2 indicativa";
+    else if (!st[0]) st = "SpO2: valore indicativo";
     if (!shownStatus || strcmp(st, shownStatus) != 0) { startTalk(st); drawPill(st, col); shownStatus = st; }
   }
 }
@@ -683,40 +801,33 @@ enum SeRow : uint8_t { SE_BL, SE_VOL, SE_THEME, SE_MASC, SE_REST, SE_AUTO, SE_RE
 constexpr int SE_VIS = 7, SE_Y0 = 36, SE_STEP = 37;
 int seSel = 0, seTop = 0, seConfirm = -1;                 // seConfirm = riga che aspetta la seconda pressione lunga
 const char *VOL_NAME[BUZ_N] = {"Spento", "Basso", "Medio", "Alto"};
-void drawSettingsRow(int i) {
-  if (screen != SCR_SETTINGS || i < seTop || i >= seTop + SE_VIS) return;
-  const int y = SE_Y0 + (i - seTop) * SE_STEP;
-  tft.fillRect(0, y - 2, 230, SE_STEP, COL_BG);
-  const bool sel = (i == seSel);
-  tft.fillRoundRect(10, y, 216, 32, 11, sel ? COL_ACCENT : COL_CARD);
-  const uint16_t fg = sel ? onColor(COL_ACCENT) : COL_TEXT, fg2 = sel ? onColor(COL_ACCENT) : COL_ACCENT;
+void settingsRow(Adafruit_GFX &g, int i, int y, float k) {
+  const uint8_t a = (uint8_t)(k * 255);
+  const uint16_t on = onColor(COL_ACCENT), fg = lerp565(COL_TEXT, on, a), fg2 = lerp565(COL_ACCENT, on, a);
+  g.fillRoundRect(10, y, 216, 32, 11, lerp565(COL_CARD, COL_ACCENT, a));
   char v[16] = "";
   const char *label = "";
   switch (i) {
     case SE_BL:    label = "Luminosita'"; snprintf(v, sizeof v, "%d%%", blPct); break;
-    case SE_VOL:   label = "Volume buzzer"; snprintf(v, sizeof v, "%s", VOL_NAME[buzVol]); break;
+    case SE_VOL:   label = "Suoni"; snprintf(v, sizeof v, "%s", VOL_NAME[buzVol]); break;
     case SE_THEME: label = "Tema"; snprintf(v, sizeof v, "%s", darkMode ? "Scuro" : "Chiaro"); break;
     case SE_MASC:  label = "Mascotte"; snprintf(v, sizeof v, "%s", MASCOT_NAME[mascot]); break;
     case SE_REST:  label = "Battito a riposo"; if (restBpm) snprintf(v, sizeof v, "%d", restBpm); else strcpy(v, "--"); break;
-    case SE_AUTO:  label = "Avvio panico"; strcpy(v, autoPanic ? "Si'" : "No"); break;
+    case SE_AUTO:  label = "Panico all'avvio"; strcpy(v, autoPanic ? "Si'" : "No"); break;
     case SE_REM:   label = "Promemoria"; if (remIdx) snprintf(v, sizeof v, "ogni %d h", remIdx); else strcpy(v, "No"); break;
-    case SE_UPD:   label = "Aggiorna firmware"; break;
+    case SE_UPD:   label = "Aggiornamento"; break;
     case SE_RESET: label = "Azzera make it yours"; break;
-    case SE_CLEAR: label = "Cancella progressi"; break;
+    case SE_CLEAR: label = "Cancella i progressi"; break;
     case SE_GUIDE: label = "Rifai la guida"; break;
     default:       label = "Indietro"; break;
   }
-  if (seConfirm == i) label = "Sicuro? Tieni premuto";
-  txt(label, 22, y + 16, AL_L, F_SM, 1, fg, 0, 0);
-  if (v[0]) txt(v, 216, y + 16, AL_R, F_SM, 1, fg2, 0, 0);
+  if (seConfirm == i) label = "Confermi? Tieni premuto";
+  txtG(g, label, 22, y + 16, AL_L, F_SM, 1, fg, 0, 0, COL_BG);
+  if (v[0] && seConfirm != i) txtG(g, v, 216, y + 16, AL_R, F_SM, 1, fg2, 0, 0, COL_BG);
 }
-void drawSettings() {
-  for (int i = seTop; i < seTop + SE_VIS; i++) drawSettingsRow(i);
-  const int th = SE_VIS * SE_STEP - 5, thumb = th * SE_VIS / SE_N;
-  tft.fillRect(230, SE_Y0, 10, th, COL_BG);
-  tft.fillRoundRect(233, SE_Y0, 3, th, 1, COL_TRACK);
-  tft.fillRoundRect(233, SE_Y0 + (th - thumb) * seTop / (SE_N - SE_VIS), 3, thumb, 1, COL_ACCENT);
-}
+const ListUI SET_LIST = {SE_N, SE_VIS, SE_Y0, SE_STEP, 2, SE_Y0 - 2 + SE_VIS * SE_STEP, true, settingsRow};
+void drawSettings() { listDraw(SET_LIST, seSel, seTop); }
+void drawSettingsRow(int i) { if (screen != SCR_SETTINGS) return; if (liOn) drawSettings(); else listRow(SET_LIST, i, seSel, seTop); }
 void seSelect(int i) {                             // sposta la selezione e, se serve, l'elenco
   seSel = i; seConfirm = -1;
   if (seSel < seTop) seTop = seSel;
@@ -725,7 +836,7 @@ void seSelect(int i) {                             // sposta la selezione e, se 
 }
 void enterSettings() {
   screen = SCR_SETTINGS; seSel = seTop = 0; seConfirm = -1;
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   txt("Opzioni", 14, 16, AL_L, F_MDB, 1, COL_TEXT, 0, 0);
   txt("Premi: avanti  Tieni: OK", 120, 309, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawSettings();
@@ -733,9 +844,11 @@ void enterSettings() {
 void settingsInput(BtnEvent b) {
   if (b == BTN_SHORT) {
     buzzClick();
-    const int old = seSel, oldTop = seTop, next = (seSel + 1) % SE_N;
-    if (next >= oldTop && next < oldTop + SE_VIS) { seConfirm = -1; seSel = next; drawSettingsRow(old); drawSettingsRow(next); }
-    else seSelect(next);
+    const int old = seSel, oldTop = seTop;
+    seSel = (seSel + 1) % SE_N; seConfirm = -1;
+    if (seSel < seTop) seTop = seSel;
+    if (seSel >= seTop + SE_VIS) seTop = seSel - SE_VIS + 1;
+    listMove(SET_LIST, old, seSel, oldTop, seTop);
   } else if (b == BTN_LONG) {
     switch (seSel) {
       case SE_BL: buzzSelect(); enterBright(); return;
@@ -763,11 +876,11 @@ void settingsInput(BtnEvent b) {
 // al massimo (e al minimo) aspetta un secondo e torna indietro. Qui la pressione lunga regola, quindi si esce da soli.
 constexpr uint32_t LU_STEP_MS = 40, LU_STOP_MS = 500, LU_END_MS = 1000;
 constexpr uint32_t LU_EXIT_MS = 3000, LU_IDLE_MS = 8000;            // uscita: dopo l'ultima pressione / se non si tocca nulla
-int8_t luDir = 1; bool luRamp = false, luTouched = false; uint32_t luNext = 0, luIdle = 0; int luShown = -1;
+int8_t luDir = 1; bool luRamp = false, luTouched = false; uint32_t luNext = 0, luIdle = 0; float luShown = 0;
 void enterBright() {
   screen = SCR_BRIGHT; cvY = 34;
-  luRamp = luTouched = false; luShown = -1; luIdle = millis();
-  tft.fillScreen(COL_BG); topBarReset();
+  luRamp = luTouched = false; luShown = 0;          // l'indicatore sale da zero al valore attuale
+  wipe(); luIdle = millis();
   txt("Luminosita'", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   txt("Premi: +5%", 120, 252, AL_C, F_SM, 1, COL_TEXT, 0, 0);
   txt("Tieni premuto: regola", 120, 276, AL_C, F_SM, 1, COL_TEXT, 0, 0);
@@ -791,17 +904,20 @@ void brightTick(BtnEvent b) {
     applyBrightness();
   }
   if (now - luIdle >= (luTouched ? LU_EXIT_MS : LU_IDLE_MS)) { enterSettings(); seSelect(SE_BL); return; }
-  if (blPct != luShown && canvasOk()) {
-    renderGauge(blPct / 100.0f, COL_ACCENT);
+  static uint32_t frame = 0; static int num = -1;
+  if ((luShown != blPct || num != blPct) && canvasOk() && now - frame >= 16) {
+    frame = now; num = blPct;
+    luShown = fabsf(blPct - luShown) < 0.4f ? blPct : luShown + (blPct - luShown) * 0.3f;
+    renderGauge(luShown / 100.0f, COL_ACCENT);
     char t[8]; snprintf(t, sizeof t, "%d%%", blPct);
     txtG(*canvas, t, 100, 104, AL_C, F_XL, 1, COL_TEXT, 0, 0, COL_BG);
-    pushCanvas(); luShown = blPct;
+    pushCanvas();
   }
 }
 
 // ======================= Scelta della mascotte =======================
 void drawMascotName() {
-  txt(MASCOT_NAME[mascot], 120, 48, AL_C, F_MDB, 1, COL_TEXT, 240, 24);
+  txt(MASCOT_NAME[mascot], 120, 48, AL_C, F_MDB, 1, COL_TEXT, 240, 32);
   tft.fillRect(0, 262, 240, 30, COL_BG);
   tft.fillRoundRect(8, 262, 224, 28, 14, COL_CARD);
   char b[32]; snprintf(b, sizeof b, "Ciao, sono %s!", MASCOT_NAME[mascot]);
@@ -810,7 +926,7 @@ void drawMascotName() {
 }
 void enterMascot() {
   screen = SCR_MASCOT; cvY = 60;
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   txt("Mascotte", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   txt("Premi: cambia  Tieni: OK", 120, 308, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawMascotName();
@@ -818,10 +934,13 @@ void enterMascot() {
 void setMascot(uint8_t m) { mascot = m % MASCOT_N; prefs.putUChar("masc", mascot); }
 void mascotTick(BtnEvent b) {
   if (b == BTN_LONG) { buzzSelect(); publishConfig(); enterSettings(); seSelect(SE_MASC); return; }
-  if (b == BTN_SHORT) { buzzClick(); setMascot(mascot + 1); drawMascotName(); }
+  if (b == BTN_SHORT) { buzzClick(); setMascot(mascot + 1); drawMascotName(); popAt = millis(); }
   if (canvasOk() && mascotDue(40)) {
-    renderRing((mascot + 1) / (float)MASCOT_N, COL_ACCENT);
-    mascotOnCanvas(100, 1.35f, idleBreath(), 0.45f);
+    static float ring = 0;
+    ring += ((mascot + 1) / (float)MASCOT_N - ring) * 0.25f;
+    renderRing(ring, COL_ACCENT);
+    const float k = 1.0f - constrain((millis() - popAt) / 260.0f, 0.0f, 1.0f);
+    mascotOnCanvas(100, 1.35f * (1.0f - 0.25f * k * k), idleBreath(), 0.45f);        // il nuovo personaggio cresce
     pushCanvas();
   }
 }
@@ -840,25 +959,21 @@ int bsBpm = -2, bsHeart = -1, bsSpo2 = -1; bool bsFinger = false;
 void bpmStripReset() { bsBpm = -2; bsHeart = -1; }
 void bpmStrip() {
   const int b = combinedBpm(); const bool f = anyFinger();
-  if (b != bsBpm || (!b && f != bsFinger)) {
+  const int o = b ? combinedSpo2() : 0;
+  if (b != bsBpm || (b && o != bsSpo2) || (!b && f != bsFinger)) {
     if (!b || bsBpm <= 0) { tft.fillRect(0, 28, 240, 44, COL_BG); bsHeart = -1; }
-    if (b) {
+    if (b && shareOk(184, 44)) {
+      SharedCv c(184, 44); c.fillScreen(COL_BG);
       char t[8]; snprintf(t, sizeof t, "%d", b);
       const int tw = textW(t, F_XL, 1);
-      tft.fillRect(56, 28, 184, 44, COL_BG); bsSpo2 = -1;
-      txt(t, 56, 50, AL_L, F_XL, 1, COL_TEXT, 0, 0);
-      txt("BPM", 56 + tw + 8, 58, AL_L, F_SM, 1, COL_MUTED, 0, 0);
+      txtG(c, t, 0, 22, AL_L, F_XL, 1, COL_TEXT, 0, 0, COL_BG);
+      txtG(c, "BPM", tw + 8, 30, AL_L, F_SM, 1, COL_MUTED, 0, 0, COL_BG);
+      if (o) snprintf(t, sizeof t, "%d%%", o); else strcpy(t, "--");      // ossigenazione a destra: indicativa, quindi in colore neutro
+      txtG(c, t, 180, 12, AL_R, F_MDB, 1, o ? COL_TEXT : COL_MUTED, 0, 0, COL_BG);
+      txtG(c, "SpO2", 180, 34, AL_R, F_SM, 1, COL_MUTED, 0, 0, COL_BG);
+      c.push(56, 28);
     } else txt(f ? "Ascolto il battito..." : "Appoggia il dito", 132, 50, AL_C, F_SM, 1, COL_MUTED, 0, 0);
-    bsBpm = b; bsFinger = f;
-  }
-  if (b) {                                         // ossigenazione a destra: indicativa, quindi in colore neutro
-    const int o = combinedSpo2();
-    if (o != bsSpo2) {
-      char t[8]; if (o) snprintf(t, sizeof t, "%d%%", o); else strcpy(t, "--");
-      txt(t, 236, 40, AL_R, F_MDB, 1, o ? COL_TEXT : COL_MUTED, 62, 22);
-      if (bsSpo2 < 0) txt("SpO2", 236, 62, AL_R, F_SM, 1, COL_MUTED, 0, 0);
-      bsSpo2 = o;
-    }
+    bsBpm = b; bsFinger = f; bsSpo2 = o;
   }
   int r = 7;
   if (b) {
@@ -873,7 +988,11 @@ void bpmStrip() {
   }
 }
 // Riga in basso: istruzione successiva con i suoi secondi
-void footLine(const char *t, uint16_t c) { if (!emergencyActive) txt(t, 120, 309, AL_C, F_SM, 1, c, 240, 22); }   // 22: anche le code di p e g
+void footLine(const char *t, uint16_t c) {
+  if (emergencyActive) return;
+  tft.fillRect(0, 298, 240, 22, COL_BG);           // 22: anche le code di p e g
+  fadeText(TF_FOOT, t, 120, 309, F_SM, COL_BG, c);
+}
 void nextLine(const char *s, int sec) {
   char t[48];
   if (!s) strcpy(t, "Poi: fine");
@@ -890,14 +1009,18 @@ void stopHint() { txt("Tieni: stop", 12, 15, AL_L, F_SM, 1, COL_MUTED, 0, 0); }
 // Agitazione mostrata negli esercizi: mai oltre 0.6, per non mettere davanti a chi sta male una faccia spaventata
 inline float sessionMood(float prog) { return 0.6f * (1.0f - constrain(prog * 1.25f, 0.0f, 1.0f)); }
 
+float ringF = 0;                                  // avanzamento mostrato: insegue quello vero senza scatti
 void enterBreath() {
+  const bool same = screen == SCR_READY || screen == SCR_WAIT;      // stessa disposizione: la mascotte resta dov'e'
   screen = SCR_BREATH; cvY = 72;
+  if (same) { fadeTextStop(); tft.fillRect(0, 270, 240, 50, COL_BG); bsHeart = -1; }
+  else { wipe(false); bpmStripReset(); }
+  ringF = 0;
   bt = &BREATH[tech - 1];
   phaseIdx = 0; cycleIdx = 0; phaseStart = millis(); shownPh = nullptr; phaseWait = false;
   cycleMs = 0;
   for (int i = 0; i < bt->n; i++) cycleMs += phMs(i) + gapMs(PHASE_GAP_MS);
-  tft.fillScreen(COL_BG); topBarReset();
-  bpmStripReset(); stopHint();
+  stopHint();
 }
 
 float adaptiveProgress() {              // 0..1: avvicinamento al BPM obiettivo (o al tempo massimo)
@@ -935,7 +1058,7 @@ void tickBreath() {
     if (!phaseWait) buzzPhase();
     return;
   }
-  if (phaseWait && el >= 0) { phaseWait = false; shownPh = nullptr; buzzPhase(); }     // fine pausa: suono e scritta piena
+  if (phaseWait && el >= 0) { phaseWait = false; buzzPhase(); fadeText(TF_LABEL, p.label, 120, 283, F_MD, COL_MUTED, COL_TEXT, 200); }     // fine pausa: suono e scritta piena
   if (el < 0) el = 0;
   static uint32_t lastFrame = 0;
   if (now - lastFrame < 33) return;
@@ -944,7 +1067,7 @@ void tickBreath() {
   float e = t * t * (3.0f - 2.0f * t);
   float scale = p.from + (p.to - p.from) * e;
   float prog;
-  if (adaptive) prog = adaptiveProgress();
+  if (adaptive) prog = ringF += (adaptiveProgress() - ringF) * 0.06f;
   else {
     uint32_t before = 0;
     for (int i = 0; i < phaseIdx; i++) before += phMs(i) + gapMs(PHASE_GAP_MS);
@@ -965,7 +1088,7 @@ void tickBreath() {
 #endif
   if (&p != shownPh) {
     tft.fillRect(0, 270, 240, 29, COL_BG);        // comprende le code di p e g
-    txt(p.label, 120, 283, AL_C, F_MD, 1, phaseWait ? COL_MUTED : COL_TEXT, 0, 0);      // spenta = sta per iniziare
+    fadeText(TF_LABEL, p.label, 120, 283, F_MD, COL_BG, phaseWait ? COL_MUTED : COL_TEXT);      // spenta = sta per iniziare
     nextPhaseLine();
     shownPh = &p;
   }
@@ -974,6 +1097,7 @@ void tickBreath() {
 // ======================= Emergenza =======================
 void drawEmergencyBanner() {
   const uint16_t c = emergencySent ? COL_ALERT : COL_WARN;
+  tf[TF_FOOT].on = false;
   tft.fillRect(0, 299, 240, 21, COL_BG);
   tft.fillRoundRect(14, 299, 212, 20, 10, c);
   txt(emergencySent ? "EMERGENZA inviata" : "Telefono scollegato!", 120, 309, AL_C, F_SM, 1, onColor(c), 0, 0);
@@ -999,14 +1123,14 @@ void emergencyTick() {                               // se il telefono non c'era
   const uint8_t p[1] = {0x02};
   if (!bleSendEvent(p, 1)) return;
   emergencySent = true;
-  if (screen == SCR_HELP) txt("App avvisata", 120, 286, AL_C, F_SM, 1, COL_OK, 240, 20); else drawEmergencyBanner();
+  if (screen == SCR_HELP) txt("App avvisata", 120, 286, AL_C, F_SM, 1, COL_OK, 240, 24); else drawEmergencyBanner();
 }
 // Scheda da mostrare a chi e' vicino: funziona anche senza app
 uint32_t helpAt = 0;
 void enterHelp() {
   helpAt = millis();
-  screen = SCR_HELP; topBarReset(); ledsOff();
-  tft.fillScreen(COL_BG);
+  screen = SCR_HELP; ledsOff();
+  wipe(false);
   tft.fillRoundRect(10, 32, 220, 62, 16, COL_ALERT);
   txt("HO BISOGNO", 120, 51, AL_C, F_MDB, 1, onColor(COL_ALERT), 0, 0);
   txt("DI AIUTO", 120, 77, AL_C, F_MDB, 1, onColor(COL_ALERT), 0, 0);
@@ -1044,11 +1168,9 @@ void stepSeconds(int sec) {                      // secondi rimasti, a destra de
 void showStep(bool wait) {
   const Step &s = pr->steps[stepIdx];
   drawDots();
-  tft.fillRect(0, 90, 240, 116, COL_BG);           // fumetto: il passo lo dice la mascotte
-  tft.fillRoundRect(14, 92, 212, 104, 16, COL_CARD);
-  tft.fillTriangle(110, 195, 130, 195, 120, 206, COL_CARD);
+  speech(92, 104);                                 // fumetto: il passo lo dice la mascotte
   stepWait = wait; shownSec = -1;
-  drawLines(s.text, 120, 144, F_MD, wait ? COL_MUTED : COL_TEXT);        // spenta = sta per iniziare
+  fadeText(TF_MAIN, s.text, 120, 144, F_MD, COL_CARD, wait ? COL_MUTED : COL_TEXT);        // spenta = sta per iniziare
   startTalk(s.text);
   tft.fillRect(171, 222, 69, 62, COL_BG);
   if (s.sec) { stepSeconds(s.sec); txt("sec", 204, 274, AL_C, F_SM, 1, COL_MUTED, 0, 0); }
@@ -1064,7 +1186,7 @@ void nextStep() {
 void enterPrompt() {
   screen = SCR_PROMPT;
   pr = promptFor(tech); stepIdx = 0;
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   bpmStripReset();
   stopHint();
   drawLines("Premi:\navanti", 36, 250, F_SM, COL_MUTED);
@@ -1077,7 +1199,7 @@ void tickPrompt() {
   if (stepWait) {
     if ((int32_t)(millis() - stepStart) < 0) return;
     stepWait = false; shownSec = -1; buzzPhase();
-    drawLines(s.text, 120, 144, F_MD, COL_TEXT);
+    fadeText(TF_MAIN, s.text, 120, 144, F_MD, COL_MUTED, COL_TEXT, 200);
   }
   if (!s.sec) return;
   uint32_t el = millis() - stepStart;
@@ -1106,9 +1228,9 @@ void drawCount() {
 }
 void enterCount() {
   screen = SCR_COUNT; countVal = 1; cvY = 72; countAt = millis() - 2000;
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   bpmStripReset();
-  txt("Premi a ogni espiro", 120, 285, AL_C, F_SM, 1, COL_TEXT, 0, 0);
+  txt("Premi quando espiri", 120, 285, AL_C, F_SM, 1, COL_TEXT, 0, 0);
   txt("Tieni premuto per fermare", 120, 309, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawCount();
   ledsOff();
@@ -1122,30 +1244,46 @@ void statTile(int x, int y, int w, int h, const char *label, int value) {
   txt(buf, x + w / 2, y + 44, AL_C, F_XL, 1, COL_TEXT, 0, 0);
   txt("BPM", x + w / 2, y + 72, AL_C, F_SM, 1, COL_MUTED, 0, 0);
 }
+uint32_t sumAt = 0; int sumShown = 0;
+void cardText(const char *s, int x, int y, int w, int h, const GFXfont *f, uint16_t fg) {      // testo che cambia sopra una scheda
+  if (!shareOk(w, h)) return;
+  SharedCv c(w, h); c.fillScreen(COL_CARD);
+  txtG(c, s, w / 2, h / 2, AL_C, f, 1, fg, 0, 0, COL_CARD); c.push(x, y);
+}
+void summaryTick() {                              // il battito finale parte da quello iniziale e scorre fino al suo valore
+  if (!sumAt) return;
+  const float e = smooth01((millis() - sumAt - 250.0f) / 900.0f);
+  const int v = startBpm + (int)lroundf((lastBpm - startBpm) * e);
+  if (v != sumShown || e >= 1.0f) {
+    char t[16]; snprintf(t, sizeof t, "%d", v); cardText(t, 129, 176, 96, 40, F_XL, COL_TEXT);
+    snprintf(t, sizeof t, "%+d BPM", v - startBpm); cardText(t, 120, 249, 104, 28, F_MDB, lastBpm < startBpm ? COL_OK : COL_WARN);
+    sumShown = v;
+  }
+  if (e >= 1.0f) sumAt = 0;
+}
 void enterSummary() {
-  screen = SCR_SUMMARY; topBarReset();
-  ledsOff();
-  tft.fillScreen(COL_BG);
+  sumAt = 0;
+  screen = SCR_SUMMARY; ledsOff();
+  wipe();
   const bool haveBpm = startBpm && lastBpm;
-  say(100, 40, 134, 60, haveBpm && restBpm && lastBpm <= restBpm + 8 ? "Quasi come\na riposo!" : haveBpm && lastBpm < startBpm ? "Il battito\ne' sceso!" : (adaptive && endReason == 2 ? "Va bene cosi'.\nCi hai provato" : "Fatto!\nOttimo lavoro"));
+  say(100, 40, 134, 60, haveBpm && restBpm && lastBpm <= restBpm + 8 ? "Quasi come\na riposo!" : haveBpm && lastBpm < startBpm ? "Il battito\ne' sceso!" : (adaptive && endReason == 2 ? "Un passo\nalla volta" : "Fatto!\nOttimo lavoro"));
   char buf[40];
   snprintf(buf, sizeof buf, "%s  %lu:%02lu", NAMES[tech - 1], (unsigned long)(sessDur / 60), (unsigned long)(sessDur % 60));
   txt(buf, 120, 121, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   if (adaptive) {
-    if (endReason == 1) txt("Obiettivo raggiunto", 120, 141, AL_C, F_SM, 1, COL_OK, 0, 0);
-    else if (startBpm && lastBpm) txt("Tempo massimo raggiunto", 120, 141, AL_C, F_SM, 1, COL_WARN, 0, 0);
+    if (endReason == 1) txt("Il cuore si e' calmato", 120, 141, AL_C, F_SM, 1, COL_OK, 0, 0);
+    else if (startBpm && lastBpm) txt("Per ora basta cosi'", 120, 141, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   }
   if (startBpm && lastBpm) {
     int delta = lastBpm - startBpm;
     statTile(9, 152, 108, 84, "Inizio", startBpm);
-    statTile(123, 152, 108, 84, "Fine", lastBpm);
+    statTile(123, 152, 108, 84, "Fine", startBpm);        // summaryTick() lo porta al valore finale
     tft.fillRoundRect(9, 242, 222, 42, 14, COL_CARD);
-    txt("Variazione", 24, 263, AL_L, F_SM, 1, COL_MUTED, 0, 0);
-    snprintf(buf, sizeof buf, "%+d BPM", delta);
-    txt(buf, 216, 263, AL_R, F_MDB, 1, delta < 0 ? COL_OK : COL_WARN, 0, 0);
+    txt("Differenza", 24, 263, AL_L, F_SM, 1, COL_MUTED, 0, 0);
+    sumShown = startBpm; sumAt = millis(); (void)delta;
   } else {
     tft.fillRoundRect(9, 156, 222, 110, 14, COL_CARD);
-    drawLines("Nessuna misura\ndel battito", 120, 211, F_MD, COL_MUTED);
+    drawLines("Stavolta non ho\nsentito il battito", 120, 211, F_MD, COL_MUTED);
   }
   txt("Premi per continuare", 120, 306, AL_C, F_SM, 1, COL_MUTED, 0, 0);
 }
@@ -1171,17 +1309,17 @@ void trackBpm() {                                  // 1 volta al secondo
 
 // L'esercizio vero e proprio. Il tempo si conta da qui: la pausa iniziale non entra nella durata.
 void beginExercise() {
-  sessStart = millis();
   buzzStart();
   if (tech <= 5)      enterBreath();
   else if (tech == 9) enterCount();
   else                enterPrompt();
+  sessStart = millis();
 }
 // Pausa per mettersi comodi. Le pressioni brevi si ignorano, quella lunga annulla.
 uint32_t readyAt = 0;
 void enterReady() {
-  screen = SCR_READY; cvY = 72; readyAt = millis();
-  ledsOff(); tft.fillScreen(COL_BG); topBarReset(); bpmStripReset();
+  screen = SCR_READY; cvY = 72;
+  ledsOff(); wipe(); bpmStripReset(); readyAt = millis();
   txt("Preparati...", 120, 283, AL_C, F_MD, 1, COL_TEXT, 0, 0);
   txt(NAMES[tech - 1], 120, 309, AL_C, F_SM, 1, techColor(tech), 0, 0);
 }
@@ -1189,8 +1327,8 @@ void readyTick(BtnEvent b) {
   if (b == BTN_LONG) { endSession(false); return; }
   if (millis() - readyAt >= READY_MS) { beginExercise(); return; }
   if (canvasOk() && mascotDue(40)) {
-    renderRing(0, COL_TRACK);
-    mascotOnCanvas(100, 1.35f, 0.0f, 0.3f);        // ferma: il respiro da seguire inizia con l'esercizio
+    renderRing(1.0f - (millis() - readyAt) / (float)READY_MS, techColor(tech));      // si svuota: mostra quanto manca
+    mascotOnCanvas(92, 1.32f, 0.0f, 0.6f);        // ferma: il respiro da seguire inizia con l'esercizio
     pushCanvas();
   }
 }
@@ -1247,8 +1385,8 @@ void startMode(uint8_t m) {
 constexpr uint32_t WAIT_NOFINGER_MS = 20000, WAIT_FINGER_MS = 35000;
 uint32_t waitAt = 0;
 void enterWait() {
-  screen = SCR_WAIT; cvY = 72; waitAt = millis(); tech = 4;           // colore neutro finche' non si sceglie la tecnica
-  ledsOff(); tft.fillScreen(COL_BG); topBarReset(); bpmStripReset();
+  screen = SCR_WAIT; cvY = 72; tech = 4;           // colore neutro finche' non si sceglie la tecnica
+  ledsOff(); wipe(); bpmStripReset(); waitAt = millis();
   txt("Respira piano", 120, 283, AL_C, F_MD, 1, COL_TEXT, 0, 0);
   txt("Premi: inizia subito", 120, 309, AL_C, F_SM, 1, COL_MUTED, 0, 0);
 }
@@ -1259,7 +1397,7 @@ void waitTick(BtnEvent b) {
   if (combinedBpm() || (!s1.ok && !s2.ok) || millis() - waitAt > (anyFinger() ? WAIT_FINGER_MS : WAIT_NOFINGER_MS)) { beginPanic(); return; }
   if (canvasOk() && mascotDue(40)) {
     renderRing(0, COL_TRACK);
-    mascotOnCanvas(100, 1.35f, idleBreath(), 0.45f);
+    mascotOnCanvas(92, 1.32f, idleBreath(), 0.45f);
     ledBlue(idleBreath() * 0.6f);
     pushCanvas();
   }
@@ -1279,8 +1417,21 @@ int bestTech() {                                  // la tecnica che ha funzionat
     if (hist.t[c][t].scored >= 2 && hist.t[c][t].score > sc) { sc = hist.t[c][t].score; best = t; }
   return best;
 }
+int8_t hiH[12]; uint32_t hiAt = 0;                // altezza delle barre (negativa = nessun calo, 0 = vuota); inizio dell'animazione
+void historyBars() {                              // le barre crescono: si aggiunge soltanto, niente da cancellare
+  static uint32_t last = 0;
+  if (!hiAt || hiPage || millis() - last < 25) return;
+  last = millis();
+  const float e = smooth01((millis() - hiAt) / 500.0f);
+  for (int i = 0; i < 12; i++) {
+    const int h = (int)lroundf(abs(hiH[i]) * e);
+    if (h > 1) tft.fillRoundRect(22 + (11 - i) * 17, 240 - h, 11, h, h > 6 ? 3 : 1, hiH[i] > 0 ? COL_OK : COL_WARN);
+  }
+  if (e >= 1.0f) hiAt = 0;
+}
 void drawHistory() {
-  tft.fillScreen(COL_BG); topBarReset();
+  hiAt = 0;
+  wipe();
   txt("Progressi", 12, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   txt(hlog.n ? "Premi: avanti  Tieni: esci" : "Premi: torna al menu", 120, 309, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   if (!hlog.n) {
@@ -1295,18 +1446,19 @@ void drawHistory() {
     snprintf(b, sizeof b, "%u", hlog.total); miniTile(9, 32, b, "sessioni", COL_TEXT);
     snprintf(b, sizeof b, "%lu min", (unsigned long)((hlog.totalSec + 30) / 60)); miniTile(123, 32, b, "di calma", COL_TEXT);
     if (restBpm) snprintf(b, sizeof b, "%d BPM", restBpm); else strcpy(b, "--"); miniTile(9, 92, b, "a riposo", COL_TEXT);
-    if (hasDrop) snprintf(b, sizeof b, "%+d BPM", -drop); else strcpy(b, "--"); miniTile(123, 92, b, "in media", hasDrop && drop > 0 ? COL_OK : COL_TEXT);
+    if (hasDrop) snprintf(b, sizeof b, "%+d BPM", -drop); else strcpy(b, "--"); miniTile(123, 92, b, "calo medio", hasDrop && drop > 0 ? COL_OK : COL_TEXT);
     // calo del battito nelle ultime 12 sessioni, dalla piu' vecchia alla piu' recente
     tft.fillRoundRect(9, 152, 222, 98, 14, COL_CARD);
     txt("Quanto cala il battito", 120, 166, AL_C, F_SM, 1, COL_MUTED, 0, 0);
     int mx = 10, any = 0;
     for (int i = 0; i < hlog.n && i < 12; i++) if (hlog.r[i].start && hlog.r[i].end) { any++; mx = max(mx, hlog.r[i].start - hlog.r[i].end); }
+    memset(hiH, 0, sizeof hiH);
     for (int i = 0; i < 12; i++) {
       const int x = 22 + (11 - i) * 17, y0 = 240;
       if (i >= hlog.n || !hlog.r[i].start || !hlog.r[i].end) { tft.fillRoundRect(x, y0 - 3, 11, 3, 1, COL_TRACK); continue; }
-      const int d = hlog.r[i].start - hlog.r[i].end, h = d > 0 ? max(4, d * 58 / mx) : 4;
-      tft.fillRoundRect(x, y0 - h, 11, h, 3, d > 0 ? COL_OK : COL_WARN);
+      hiH[i] = hlog.r[i].start > hlog.r[i].end ? max(4, (hlog.r[i].start - hlog.r[i].end) * 58 / mx) : -4;
     }
+    hiAt = millis();
     if (!any) txt("Tieni il dito sul sensore", 120, 208, AL_C, F_SM, 1, COL_MUTED, 0, 0);
     const int best = bestTech();
     txt(best ? "Ti aiuta di piu':" : "Con altre sessioni capiro'", 120, 264, AL_C, F_SM, 1, COL_MUTED, 0, 0);
@@ -1329,6 +1481,7 @@ void enterHistory() { screen = SCR_HISTORY; hiPage = 0; ledsOff(); drawHistory()
 void historyTick(BtnEvent b) {
   if (b == BTN_LONG || (b == BTN_SHORT && !hlog.n)) { buzzSelect(); enterMain(); return; }
   if (b == BTN_SHORT) { buzzClick(); hiPage = (hiPage + 1) % hiPages(); drawHistory(); }
+  historyBars();
   if (!hlog.n && mascotDue(60)) mascotBox(65, 170, 110, 106, 0.86f, idleBreath(), 0.2f);
 }
 
@@ -1336,26 +1489,25 @@ void historyTick(BtnEvent b) {
 RestMeter rest; bool restSetup = false; uint8_t restPhase = 0;        // 0 spiegazione, 1 misura, 2 risultato
 uint32_t restSec = 0; const char *restLabel = nullptr; int restShown = -1;
 void bigBubble(const char *t) {                   // fumetto grande con la mascotte sotto (riquadro mascotBox 65,158)
-  tft.fillRect(0, 32, 240, 124, COL_BG);
-  tft.fillRoundRect(14, 34, 212, 108, 16, COL_CARD); tft.fillTriangle(110, 141, 130, 141, 120, 153, COL_CARD);
-  drawLines(t, 120, 88, F_MD, COL_TEXT); startTalk(t);
+  speech(34, 108);
+  fadeText(TF_MAIN, t, 120, 88, F_MD, COL_CARD, COL_TEXT); startTalk(t);
 }
 void footer(const char *t) { txt(t, 120, 309, AL_C, F_SM, 1, COL_MUTED, 240, 20); }
 void restDraw() {
-  tft.fillScreen(COL_BG); topBarReset();
+  wipe();
   txt("A riposo", 12, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   if (restPhase == 0) {
-    bigBubble("Conosciamoci:\nmisuro il battito\nda calmo");
-    drawLines("Siediti comodo. Dura un\nminuto, dito sul sensore", 120, 272, F_SM, COL_MUTED);
+    bigBubble("Conosciamoci:\nascolto il cuore\na riposo");
+    drawLines("Siediti con calma. Dura un\nminuto, dito sul sensore", 120, 272, F_SM, COL_MUTED);
     footer("Premi: inizia  Tieni: salta");
   } else if (restPhase == 1) {
     cvY = 72; bpmStripReset(); restLabel = nullptr; footer("Tieni premuto: salta");
   } else {
     char b[8]; snprintf(b, sizeof b, "%d", rest.value());
-    txt("Il tuo riposo", 120, 60, AL_C, F_MD, 1, COL_TEXT, 0, 0);
+    txt("Il tuo battito e'", 120, 60, AL_C, F_MD, 1, COL_TEXT, 0, 0);
     txt(b, 120, 104, AL_C, F_XL, 1, COL_ACCENT, 0, 0);
     txt("BPM", 120, 138, AL_C, F_SM, 1, COL_MUTED, 0, 0);
-    drawLines(rest.value() > 100 ? "Un po' alto: se vuoi,\nripeti piu' tardi" : "Lo uso per capire quando\nsei di nuovo calmo", 120, 272, F_SM, COL_MUTED);
+    drawLines(rest.value() > 100 ? "Un po' alto: se vuoi,\nripeti piu' tardi" : "Cosi' capisco quando\nil cuore si e' calmato", 120, 272, F_SM, COL_MUTED);
     footer("Premi: ripeti  Tieni: salva");
   }
 }
@@ -1371,7 +1523,7 @@ void restTick(BtnEvent b) {
   if (restPhase != 1) { if (mascotDue(60)) mascotBox(65, 158, 110, 90, 0.76f, idleBreath(), 0.2f); return; }
   bpmStrip();
   if (millis() - restSec >= 1000) { restSec = millis(); rest.add(combinedBpm()); }       // senza dito il conteggio si ferma, non riparte
-  const char *l = combinedBpm() ? "Respira normale" : anyFinger() ? "Ti ascolto..." : "Appoggia il dito";
+  const char *l = combinedBpm() ? "Respira come sempre" : anyFinger() ? "Ti ascolto..." : "Appoggia il dito";
   if (l != restLabel) { restLabel = l; tft.fillRect(0, 270, 240, 29, COL_BG); txt(l, 120, 283, AL_C, F_MD, 1, COL_TEXT, 0, 0); }
   if (rest.done()) { restPhase = 2; buzzEnd(); restDraw(); return; }
   if (canvasOk() && mascotDue(50)) {
@@ -1388,7 +1540,7 @@ const char *SU_TEXT[SU_N] = {
   "Ciao!\nIo sono Calmami.\nIniziamo?", "Ho un solo\npulsante.\nPremilo!", "Perfetto!\nOra tienilo\npremuto",
   "Chi ti fa\ncompagnia?", "Meglio scuro\no chiaro?", "Vedi bene\nlo schermo?", "Ti piacciono\ni suoni?",
   "Ascolto il cuore\ne respiriamo\ninsieme", "Rallentiamo\nun po' alla\nvolta", "Scegli tu tra\ndieci esercizi", "Misuro battito\ne ossigeno",
-  "Nel panico e\nnell'ansia imparo\ncosa ti calma", "", "All'accensione\nparto subito\ncon il panico?", "Serve aiuto?\nNel panico premi\n4 volte", "Tutto pronto!\nSono qui\nquando vuoi"};
+  "Nel panico e\nnell'ansia imparo\ncosa ti calma", "", "Se mi accendi,\navvio l'aiuto\nper il panico?", "Serve aiuto?\nNel panico premi\n4 volte", "Tutto pronto!\nSono qui\nquando vuoi"};
 void setupValue() {                               // valore scelto o nome della modalita', sotto la mascotte
   char v[20] = ""; uint16_t c = COL_ACCENT;
   switch (suStep) {
@@ -1400,16 +1552,27 @@ void setupValue() {                               // valore scelto o nome della 
     case SU_AUTO:   strcpy(v, autoPanic ? "Si'" : "No"); break;
     default: if (suStep >= SU_MODE0 && suStep < SU_MODE0 + 4) { snprintf(v, sizeof v, "%s", MODE_NAME[suStep - SU_MODE0]); c = modeColor(suStep - SU_MODE0); }
   }
-  tft.fillRect(0, 260, 240, 34, COL_BG);
-  if (!v[0]) return;
+  if (!shareOk(240, 34)) return;
   const int w = textW(v, F_MDB, 1) + 32;
-  tft.fillRoundRect(120 - w / 2, 262, w, 30, 15, c);
-  txt(v, 120, 277, AL_C, F_MDB, 1, onColor(c), 0, 0);
+  SharedCv g(240, 34); g.fillScreen(COL_BG);
+  if (v[0]) { g.fillRoundRect(120 - w / 2, 2, w, 30, 15, c); txtG(g, v, 120, 17, AL_C, F_MDB, 1, onColor(c), 0, 0, COL_BG); }
+  g.push(0, 260);
 }
-void setupDraw() {
-  tft.fillScreen(COL_BG); topBarReset();
+float suBar = 0;                                  // avanzamento mostrato nella linea sotto il titolo
+void setupBar() {
+  static uint32_t last = 0;
+  const float to = 216.0f * (suStep + 1) / SU_N;
+  if (suBar == to || millis() - last < 16) return;
+  last = millis();
+  suBar = fabsf(to - suBar) < 0.6f ? to : suBar + (to - suBar) * 0.2f;
+  const int w = (int)suBar;
+  tft.fillRect(12, 28, w, 2, COL_ACCENT); tft.fillRect(12 + w, 28, 216 - w, 2, COL_TRACK);
+}
+// full = tutta la schermata. Tra una pagina e l'altra si cambiano solo fumetto, valore e comandi: la mascotte non sparisce.
+void setupDraw(bool full) {
+  if (full) { wipe(); suBar = 0; } else { fadeTextStop(); tft.fillRect(0, 249, 240, 49, COL_BG); popAt = millis(); }
   char p[12]; snprintf(p, sizeof p, "%d di %d", suStep + 1, (int)SU_N);
-  txt(p, 12, 15, AL_L, F_SM, 1, COL_MUTED, 0, 0);
+  txt(p, 12, 14, AL_L, F_SM, 1, COL_MUTED, 100, 22);
   bigBubble(SU_TEXT[suStep]);
   setupValue();
   if (suStep == SU_HELP) drawLines("Avviso l'app o mostro un\nmessaggio a chi e' vicino", 120, 274, F_SM, COL_MUTED);
@@ -1420,7 +1583,8 @@ void setupDraw() {
 void enterSetup(uint8_t step) {
   bootAutoPending = false;
   if (step == SU_REST) { enterRest(true); return; }
-  screen = SCR_SETUP; suStep = step; ledsOff(); setupDraw();
+  const bool full = screen != SCR_SETUP;
+  screen = SCR_SETUP; suStep = step; ledsOff(); setupDraw(full);
 }
 void setupNext() {
   if (suStep == SU_DONE) { setupDone = true; prefs.putBool("setup", true); buzzEnd(); enterMain(); }
@@ -1429,7 +1593,8 @@ void setupNext() {
 void setupTick(BtnEvent b) {
   if (b == BTN_NONE) {
     const bool done = suStep == SU_DONE;
-    if (mascotDue(60)) mascotBox(65, 158, 110, 90, 0.76f, idleBreath(), done ? 0.1f : 0.45f);
+    setupBar();
+    if (mascotDue(60)) mascotBox(65, 158, 110, 90, 0.72f * popScale(0.07f), idleBreath(), done ? 0.1f : 0.45f);
     return;
   }
   const bool s = b == BTN_SHORT;
@@ -1439,14 +1604,14 @@ void setupTick(BtnEvent b) {
     case SU_HOLD:  if (!s) { buzzSelect(); setupNext(); } return;
     case SU_MASC:  if (s) setMascot(mascot + 1); break;
     case SU_THEME: if (s) { setTheme(!darkMode); prefs.putBool("dark", darkMode); } break;
-    case SU_BRIGHT: if (s) { blNextPreset(); applyBrightness(); saveBrightness(); } break;
+    case SU_BRIGHT: if (s) { blNextPreset(); fadeLight((float)blPct, 250); saveBrightness(); } break;
     case SU_SOUND: if (s) { buzVol = (buzVol + 1) % BUZ_N; prefs.putUChar("vol", buzVol); } break;
     case SU_AUTO:  if (s) { autoPanic = !autoPanic; prefs.putBool("auto", autoPanic); } break;
     default: buzzClick(); setupNext(); return;
   }
   if (!s) { buzzSelect(); setupNext(); return; }
   buzzClick(); publishConfig();
-  if (suStep == SU_THEME) setupDraw(); else setupValue();
+  if (suStep == SU_THEME) setupDraw(true); else { setupValue(); popAt = millis(); }
 }
 // Prima schermata dopo l'accensione
 void bootStart() {
@@ -1459,9 +1624,8 @@ void bootStart() {
 void enterUpdate() {
   cancelAutoStart();
   screen = SCR_UPDATE;
-  buzzerOff(); ledsOff(); topBarReset();
-  tft.fillScreen(COL_BG);
-  txt("Firmware", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
+  buzzerOff(); ledsOff(); wipe();
+  txt("Aggiornamento", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   tft.fillRoundRect(14, 48, 212, 104, 16, COL_CARD);
   tft.fillTriangle(110, 151, 130, 151, 120, 162, COL_CARD);
   const char *t = "Apri l'app, poi\nImpostazioni e\nFirmware";
@@ -1509,8 +1673,7 @@ void drawBleOta() {                                // ridisegna quando cambia lo
 void enterBleOta() {
   cancelAutoStart();
   screen = SCR_BLEOTA; boDoneAt = 0;
-  buzzerOff(); ledsOff(); topBarReset();
-  tft.fillScreen(COL_BG);
+  buzzerOff(); ledsOff(); wipe();
   txt("Aggiornamento", 120, 26, AL_C, F_MDB, 1, COL_TEXT, 0, 0);
   otaAsk();
   drawBleOta(); buzzSelect();
@@ -1573,7 +1736,7 @@ void handleConfig() {
   if (bl != blNearest()) { blPct = BL_LEVELS[bl]; saveBrightness(); }      // stesso livello: resta il valore fine scelto sul dispositivo
   buzVol = vol;
   prefs.putUChar("vol", buzVol); prefs.putBool("dark", dk == 1);
-  if (dimmed) wakeScreen(); else applyBrightness();
+  if (dimmed) wakeScreen(); else fadeLight((float)blPct, 300);
   if (ms < MASCOT_N && ms != mascot) {
     setMascot(ms);
     if (screen == SCR_MAIN && !bootAutoPending) mainSay("Eccomi!", 4000);
@@ -1583,7 +1746,7 @@ void handleConfig() {
   if ((dk == 1) != darkMode) {
     if (screen == SCR_MAIN || screen == SCR_SETTINGS || screen == SCR_PULSE || screen == SCR_STRESS || screen == SCR_MASCOT || screen == SCR_BRIGHT || screen == SCR_UPDATE || screen == SCR_HISTORY || screen == SCR_SETUP) {
       setTheme(dk == 1);
-      if (screen == SCR_SETTINGS) enterSettings(); else if (screen == SCR_MASCOT) enterMascot(); else if (screen == SCR_BRIGHT) enterBright(); else if (screen == SCR_UPDATE) enterUpdate(); else if (screen == SCR_HISTORY) enterHistory(); else if (screen == SCR_SETUP) setupDraw(); else if (screen == SCR_PULSE) enterPulse();
+      if (screen == SCR_SETTINGS) enterSettings(); else if (screen == SCR_MASCOT) enterMascot(); else if (screen == SCR_BRIGHT) enterBright(); else if (screen == SCR_UPDATE) enterUpdate(); else if (screen == SCR_HISTORY) enterHistory(); else if (screen == SCR_SETUP) setupDraw(true); else if (screen == SCR_PULSE) enterPulse();
       else if (screen == SCR_STRESS) enterStress(); else enterMain();
     } else { themePending = true; themeWant = (dk == 1); }       // si applica al ritorno al menu
   }
@@ -1614,7 +1777,7 @@ void uiSetup() {
   txt(hi, 120, 274, AL_C, F_SM, 1, COL_TEXT, 0, 0);
   txt("CalmDevice", 120, 306, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   startTalk(hi);
-  applyBrightness();
+  fadeLight((float)blPct, 700);                    // si accende piano
 }
 
 // Entrata in scena all'accensione: occupa l'attesa che serve comunque ai sensori per stabilizzarsi
@@ -1622,6 +1785,7 @@ void bootAnimation(uint32_t ms) {
   const uint32_t t0 = millis();
   uint32_t el;
   while ((el = millis() - t0) < ms) {
+    lightTick();
     float k = constrain(el / 600.0f, 0.0f, 1.0f);
     k = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - 1.6f * k);          // cresce, supera di poco e si assesta
     if (canvasOk()) {
@@ -1655,8 +1819,8 @@ void uiLoop(BtnEvent b) {
   lastScreen = screen;
   if (awake) lastUse = millis();
   if (dimmed && awake) { wakePress = pressed; wakeScreen(); }
-  else if (!dimmed && millis() - lastUse >= IDLE_MS) { dimmed = true; waking = false; backlightSetLevel(min(DIM_LEVEL, (float)blPct)); }
-  wakeTick();
+  else if (!dimmed && millis() - lastUse >= IDLE_MS) { dimmed = true; fadeLight(min(DIM_LEVEL, (float)blPct), 900); }
+  lightTick();
   if (wakePress) { b = BTN_NONE; if (!btnHeld) wakePress = false; }
   switch (screen) {
     case SCR_MAIN:     mainInput(b); break;
@@ -1685,7 +1849,7 @@ void uiLoop(BtnEvent b) {
       break;
     case SCR_SUMMARY:
       if (b != BTN_NONE) { buzzClick(); enterMain(); }
-      else if (mascotDue(60)) mascotBox(4, 28, 86, 84, 0.72f, idleBreath(), 0.1f);
+      else { summaryTick(); if (mascotDue(60)) mascotBox(4, 28, 86, 84, 0.72f, idleBreath(), 0.1f); }
       break;
     case SCR_READY: readyTick(b); if (screen == SCR_READY) bpmStrip(); break;
     case SCR_WAIT: waitTick(b); if (screen == SCR_WAIT) bpmStrip(); break;
@@ -1698,6 +1862,7 @@ void uiLoop(BtnEvent b) {
     case SCR_UPDATE: updateTick(b); break;
     case SCR_BLEOTA: bleOtaTick(b); break;
   }
+  listTick(); fadeTextTick(); holdTick(!wakePress);
   if (screen != SCR_BLEOTA) topBarUpdate();
   if (screen == SCR_BREATH || screen == SCR_PROMPT || screen == SCR_COUNT) bpmStrip();
 }

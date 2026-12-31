@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.1
+# AGENTS.md — CalmDevice firmware v5.2
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -56,7 +56,7 @@ Un solo pulsante: **pressione breve = avanti**, **pressione lunga (>= 0,8 s) = c
   3. *Stress* — elenco dei 10 esercizi da scegliere (ritmo standard, non adattivo).
   4. *Battito* — misura live: indicatore BPM, SpO2 (indicativa), qualita' del segnale. Pressione lunga = esci.
   5. *I tuoi progressi* — riepilogo e ultime 30 sessioni.
-  6. *Opzioni* — luminosita' (schermata a parte, 5-100 %), volume buzzer (spento/basso/medio/alto), tema (scuro/chiaro), aggiorna firmware, azzera "make it yours" (richiede conferma con una seconda pressione lunga).
+  6. *Opzioni* — luminosita' (schermata a parte, 5-100 %), volume buzzer (spento/basso/medio/alto), tema (scuro/chiaro), aggiornamento, azzera "make it yours" (richiede conferma con una seconda pressione lunga).
 - Durante gli esercizi in alto a sinistra c'e' il BPM (cuore + valore). In alto a destra: fulmine (in carica), percentuale, batteria, punto BLE.
 - **Pausa iniziale (`SCR_READY`, `READY_MS` = 2 s, v4.6)**: prima di ogni esercizio, tranne l'attacco di panico. Lo stato BLE e' gia' 1; la durata si conta da `beginExercise()`. Annullare durante la pausa non registra nulla.
 - Fine sessione completa -> riepilogo (BPM iniziale/finale, variazione). Pressione lunga durante una sessione = stop (torna al menu).
@@ -136,9 +136,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.2") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.3") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.2` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.3` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)
@@ -148,5 +148,17 @@ L'app confronta il tag con la versione letta dal dispositivo: se non coincidono,
 - **Aiuto (`SCR_HELP`)**: messaggio per chi e' vicino. Ignora le pressioni nei primi 2 s, perche' chi preme a raffica la chiuderebbe. Se il telefono torna, l'emergenza parte comunque.
 - **Registro (`history.h`)**: sessioni da almeno 15 s. Il dispositivo non ha un orologio: ordine si', date no.
 - **Promemoria**: conta dal ritorno al menu o dall'ultimo promemoria, solo a dispositivo acceso e nel menu.
-- **Schermo**: dopo `IDLE_MS` (30 s) senza pressioni scende all'8% nel menu, negli elenchi, nel riepilogo e nella guida (`canDim()`, v5.1); mai durante esercizi, misure, aiuto e aggiornamento; la prima pressione (breve o lunga) lo riaccende soltanto, senza cambiare voce ne' confermare (v5.0). Per il risveglio usare `btnFirm` (30 ms), non `btnHeld`: un disturbo sul pulsante riaccendeva lo schermo. Ogni risveglio e' graduale: `wakeScreen()` / `wakeTick()`, `WAKE_MS` = 400 ms.
+- **Schermo**: dopo `IDLE_MS` (30 s) senza pressioni scende all'8% nel menu, negli elenchi, nel riepilogo e nella guida (`canDim()`, v5.1); mai durante esercizi, misure, aiuto e aggiornamento; la prima pressione (breve o lunga) lo riaccende soltanto, senza cambiare voce ne' confermare (v5.0). Per il risveglio usare `btnFirm` (30 ms), non `btnHeld`: un disturbo sul pulsante riaccendeva lo schermo. Ogni risveglio e' graduale: `wakeScreen()` / `lightTick()`, `WAKE_MS` = 400 ms.
 - Chiavi NVS nuove: `rest`, `auto`, `setup`, `rem`, `hl`. Test: `host_test/harness6.cpp`.
+
+## Transizioni (v5.2)
+Regola: niente deve far aspettare l'utente ne' bloccare i sensori. Tutto procede a piccoli passi da `uiLoop()`, tranne la discesa della luce (`FADE_OUT_MS`, 70 ms).
+- **Cambio di schermata**: usare `wipe()` al posto di `fillScreen` + `topBarReset`. **Nell'aiuto e durante il panico `wipe(false)`**: nessun buio, nessuna attesa. Azzerare i timer della schermata DOPO `wipe()`.
+- Da `SCR_READY`/`SCR_WAIT` a `SCR_BREATH` non si cancella nulla: stesso posto e stessa scala per la mascotte (92, 1.32).
+- **Luce**: solo `fadeLight()`, `setLight()` o `applyBrightness()`; mai `backlightSetLevel()` direttamente.
+- **`SharedCv`**: disegno fuori schermo nella memoria del canvas (max 40000 pixel). Disegnare e inviare subito. `txt()` con area di pulizia la usa gia'.
+- **`fadeText()`**: tre posti (`TF_MAIN`, `TF_LABEL`, `TF_FOOT`). Se si copre un testo in dissolvenza con altro, spegnere il suo posto (`tf[..].on = false`).
+- **Elenchi**: `ListUI` + funzione di riga con `k` 0..1; `listMove()` anima, `listDraw()` disegna subito.
+- `holdTick()`: linea in alto (y 0-1, riservata) durante la pressione lunga.
+- Testi: neutri nel genere ("Tieni fermo il dito", non "Stai fermo"), senza termini tecnici e senza far sentire in difetto chi non raggiunge l'obiettivo.
+- Test: `host_test/harness8.cpp`.

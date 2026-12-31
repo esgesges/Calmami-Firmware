@@ -1,4 +1,4 @@
-# CalmDevice v5.1 — "Make it yours"
+# CalmDevice v5.2 — "Make it yours"
 
 Dispositivo per aiutare chi soffre d'ansia a calmarsi: misura battito e SpO2, e guida esercizi di respirazione e rilassamento
 scegliendo e adattando quelli che funzionano meglio per te. **Non e' un dispositivo medico.**
@@ -86,3 +86,8 @@ Nell'app: Impostazioni -> Aggiorna via Bluetooth, scegli `calm_device.ino.bin`, 
 ## Novita' v5.1
 - Negli esercizi l'ossigenazione (SpO2, indicativa) e' in alto a destra, accanto al battito.
 - Lo schermo si attenua dopo 30 secondi senza pressioni, non solo nel menu principale. Durante esercizi e misure resta acceso.
+
+## Novita' v5.2
+- Interfaccia piu' fluida: le schermate cambiano in dissolvenza, gli elenchi scorrono, i testi appaiono gradualmente. L'attacco di panico parte senza attese, come prima.
+- Mentre tieni premuto, una linea in alto mostra quanto manca.
+- Testi rivisti: piu' semplici, piu' gentili e adatti a chiunque.

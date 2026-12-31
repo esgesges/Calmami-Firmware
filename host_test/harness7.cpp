@@ -87,7 +87,7 @@ int main() {
   enterBright(); pendingCfgVal[2] = !darkMode; pendingCfg = true; run(50); CHK(screen == SCR_BRIGHT); snap("v12_lum_chiaro");
   begin(1); run(4500); snap("v13_box_chiaro"); endSession(false); begin(10); run(20500); snap("v14_luogo_chiaro"); endSession(false);
   // --- risveglio: la prima pressione riaccende soltanto, luce graduale
-  setTheme(true); blPct = 80; applyBrightness(); fakeSensors(0, 0, 0, false); enterMain(); const int full = g_duty[PIN_BACKLIGHT];
+  setTheme(true); blPct = 80; applyBrightness(); fakeSensors(0, 0, 0, false); enterMain(); run(400); const int full = g_duty[PIN_BACKLIGHT];
   run(61000); CHK(dimmed); const int low = g_duty[PIN_BACKLIGHT]; CHK(low < full);
   { int prev = low, jump = 0; bool up = true; g_button = 0; for (int i = 0; i < 450; i++) { run(1, i < 120 ? 0 : 1); int d = g_duty[PIN_BACKLIGHT]; up &= d >= prev; jump = max(jump, d - prev); prev = d; if (i == 200) CHK(d > low && d < full); }
     printf("luce %d -> %d, salto massimo %d\n", low, prev, jump); CHK(up && prev == full && jump < 20 && mmSel == 0 && screen == SCR_MAIN); }
