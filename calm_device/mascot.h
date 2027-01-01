@@ -27,6 +27,19 @@ float mcClipY = 1e6f;                              // taglia tutto cio' che sta 
 inline float mcX(float x) { return mc.ox + x * mc.sc; }
 inline float mcY(float y) { return mc.oy + y * mc.sc; }
 
+// Volume: la luce viene dall'alto. Il colore di ogni riga dipende dall'altezza nella fascia g0..g1 (griglia).
+float mcG0 = 10, mcG1 = 105; bool mcSh = false, mcLock = false; uint8_t mcAl = 255;
+uint16_t mcTone(uint16_t c, float v) {            // v -1 = in luce, +1 = in ombra; le tinte calde scuriscono verso l'arancio, le altre verso il blu
+  int r = (c >> 11) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31; const bool warm = r > b + 12;
+  if (v < 0) { const float k = -v * 0.26f * (r + g + b) / 765.0f; r += (255 - r) * k; g += (255 - g) * k; b += (255 - b) * k * (warm ? 0.6f : 1); }
+  else { r *= 1 - v * (warm ? 0.10f : 0.27f); g *= 1 - v * (warm ? 0.24f : 0.21f); b *= 1 - v * (warm ? 0.22f : 0.09f); }
+  return RGB565(r, g, b);
+}
+uint16_t mcC2 = 0;                                 // secondo colore della riga: a scacchiera col primo, toglie le strisce
+uint16_t mcShade(uint16_t c, int py) {
+  float v = ((py - mc.oy) / mc.sc - mcG0) / (mcG1 - mcG0); v = constrain(v, 0.0f, 1.0f) * 2 - 1;
+  v = v * fabsf(v) * 0.5f + v * 0.5f; mcC2 = mcTone(c, constrain(v + 0.11f, -1.0f, 1.0f)); return mcTone(c, constrain(v - 0.11f, -1.0f, 1.0f));
+}
 // Una riga: 4 sotto-righe, ognuna con un intervallo [a,b) (vuoto se b <= a)
 void mcRow(int py, const float *a, const float *b, uint16_t c) {
   float lo = 1e6f, hi = -1e6f, sl = -1e6f, sr = 1e6f; bool full = true;
@@ -45,14 +58,16 @@ void mcRow(int py, const float *a, const float *b, uint16_t c) {
     if (s1 <= s0) { s0 = s1 = x1; }
   }
   uint16_t *row = mc.buf + py * mc.w;
+  if (mcSh) c = mcShade(c, py);
+  if (mcAl < 255) s0 = s1 = x1;                    // trasparente: niente tratto pieno
   for (int x = x0; x < x1; x++) {
-    if (x == s0) { for (; x < s1; x++) row[x] = c; if (x >= x1) break; }
+    if (x == s0) { if (mcSh) { const uint16_t q[2] = {c, mcC2}; for (; x < s1; x++) row[x] = q[(x + py) & 1]; } else for (; x < s1; x++) row[x] = c; if (x >= x1) break; }
     float cov = 0;
     for (int k = 0; k < 4; k++) {
       float l = a[k] > x ? a[k] : x, r = b[k] < x + 1 ? b[k] : x + 1;
       if (r > l) cov += r - l;
     }
-    if (cov > 0.02f) row[x] = blend565(c, row[x], (uint8_t)(cov * 63.75f));
+    if (cov > 0.02f) row[x] = blend565(c, row[x], (uint8_t)(cov * 0.25f * mcAl));
   }
 }
 inline void mcRange(float y0, float y1, int &p0, int &p1) {
@@ -61,7 +76,20 @@ inline void mcRange(float y0, float y1, int &p0, int &p1) {
   p0 = y0 < 0 ? 0 : (int)y0; p1 = y1 >= mc.h ? mc.h : (int)ceilf(y1);
 }
 // Ellisse (coordinate griglia)
+inline uint16_t mcShadow() { return darkMode ? RGB565(28, 42, 58) : RGB565(196, 205, 222); }
+inline bool mcFlat(uint16_t c) { return c == RGB565(20, 26, 44) || c == RGB565(255, 255, 255) || c == COL_BG || c == RGB565(125, 211, 252); }
+void mcE0(float x, float y, float rx, float ry, uint16_t c);
+void mcSoft(float x, float y, float rx, float ry, uint16_t c, uint8_t al) { const bool o = mcSh; mcSh = false; mcAl = al; mcE0(x, y, rx, ry, c); mcAl = 255; mcSh = o; }
 void mcE(float x, float y, float rx, float ry, uint16_t c) {
+  if (c == mcShadow()) { for (int i = 0; i < 2; i++) mcSoft(x, y, rx * (1.1f - 0.22f * i), ry * (1.2f - 0.35f * i), c, 140); return; }
+  if (c == RGB565(249, 168, 192) && rx < 6) { mcSoft(x, y, rx * 1.35f, ry * 1.35f, c, 90); mcSoft(x, y, rx * 0.95f, ry * 0.95f, c, 190); return; }
+  const bool flat = mcFlat(c);
+  const float g0 = mcG0, g1 = mcG1; const bool big = rx >= 20 && ry >= 17;
+  if (!flat && !mcLock && (big || (rx != ry && ry >= 3.5f))) { mcG0 = y - ry; mcG1 = y + ry; }      // i cerchi in fila (code, steli) tengono la fascia del corpo
+  mcSh = !flat && rx >= 2 && ry >= 2; mcE0(x, y, rx, ry, c); mcSh = false; if (!big) { mcG0 = g0; mcG1 = g1; }
+  if (!flat && rx >= 28 && ry >= 20 && ry < 40) mcSoft(x - rx * 0.36f, y - ry * 0.66f, rx * 0.34f, ry * 0.16f, 0xFFFF, 62);      // riflesso
+}
+void mcE0(float x, float y, float rx, float ry, uint16_t c) {
   x = mcX(x); y = mcY(y); rx *= mc.sc; ry *= mc.sc;
   if (rx < 0.3f || ry < 0.3f) return;
   int p0, p1; mcRange(y - ry, y + ry, p0, p1);
@@ -79,6 +107,7 @@ void mcE(float x, float y, float rx, float ry, uint16_t c) {
 inline void mcC(float x, float y, float r, uint16_t c) { mcE(x, y, r, r, c); }
 // Poligono: per ogni riga riempie dal bordo piu' a sinistra al piu' a destra (va bene per forme senza rientranze laterali)
 void mcPoly(const float *pt, int n, uint16_t c) {
+  mcSh = !mcFlat(c);
   float y0 = 1e6f, y1 = -1e6f;
   for (int i = 0; i < n; i++) { float y = mcY(pt[2 * i + 1]); if (y < y0) y0 = y; if (y > y1) y1 = y; }
   int p0, p1; mcRange(y0, y1, p0, p1);
@@ -99,6 +128,7 @@ void mcPoly(const float *pt, int n, uint16_t c) {
     }
     mcRow(p, a, b, c);
   }
+  mcSh = false;
 }
 void mcT(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t c) {
   const float p[6] = {x0, y0, x1, y1, x2, y2}; mcPoly(p, 3, c);
@@ -147,6 +177,7 @@ struct McPose {
   float t = -1, b = 0, late = 0, s = 0;            // late = respiro in ritardo, per le parti leggere (code, pinne, foglie)
   float calm = 0, worry = 0, talk = 0;             // 0..1: occhi chiusi sereni, faccia preoccupata, bocca che parla
   float sp = 0;                                    // integrale di s: sin(t * v + sp * k) cambia velocita' senza salti
+  float s1 = 0, calm1 = 0, worry1 = 0, talk1 = 0;  // valori intermedi: il cambio parte piano, accelera e si ferma piano
   bool isCalm = false, isWorry = false;
 };
 McPose mp;
@@ -159,9 +190,10 @@ void mcPoseTo(float b, float s, float t) {
   if (dt > 0.2f) dt = 0.2f;
   mp.t = t;
   auto to = [&](float &v, float want, float tau) { v = snap ? want : v + (want - v) * (1 - expf(-dt / tau)); };
-  to(mp.b, b, 0.08f); to(mp.late, b, 0.30f); to(mp.s, s, 0.35f);
+  auto ease2 = [&](float &v, float &mid, float want, float tau) { to(mid, want, tau * 0.5f); to(v, mid, tau * 0.5f); };
+  to(mp.b, b, 0.08f); to(mp.late, b, 0.30f); ease2(mp.s, mp.s1, s, 0.42f);
   mp.isCalm = s < (mp.isCalm ? 0.38f : 0.35f); mp.isWorry = s > (mp.isWorry ? 0.62f : 0.65f);      // soglie con margine
-  to(mp.calm, mp.isCalm, 0.16f); to(mp.worry, mp.isWorry, 0.16f); to(mp.talk, mcTalk, 0.07f);
+  ease2(mp.calm, mp.calm1, mp.isCalm, 0.18f); ease2(mp.worry, mp.worry1, mp.isWorry, 0.20f); ease2(mp.talk, mp.talk1, mcTalk, 0.10f);
   mp.sp = fmodf(mp.sp + mp.s * dt, MC_LOOP);
 }
 // Palpebra 0..1: si chiude in fretta, si riapre piu' piano, a intervalli irregolari (ogni tanto due volte)
@@ -197,9 +229,10 @@ float mcEye(float x, float y, float rx, float ry, float R, float w, float t) {
   return 0;
 }
 void mcGlint(float x, float y, float r, float k) { if (k > 0.25f) mcE(x, y, r * mcEase(k * 1.5f), r * k, MC_WHITE); }
+void mcIris(float x, float y, float r, float k) { if (k > 0.3f) { mcSoft(x, y + r * 0.42f * k, r * 0.66f, r * 0.46f * k, RGB565(108, 126, 206), 150); mcSoft(x + r * 0.05f, y + r * 0.62f * k, r * 0.4f, r * 0.24f * k, RGB565(176, 196, 255), 170); } }
 void mcEyes(float x, float y, float d, float s, float t, float r0 = 3.0f) {
-  const float r = r0 + s * 1.5f;
-  for (int i = -1; i <= 1; i += 2) { const float k = mcEye(x + i * d, y, r, r, 4, 2.2f, t); mcGlint(x + i * d + 1.2f, y - 1.4f * k, 1.3f, k); }
+  const float r = r0 * 1.16f + s * 1.5f;
+  for (int i = -1; i <= 1; i += 2) { const float ex = x + i * d, k = mcEye(ex, y, r, r * 1.08f, 4, 2.2f, t); mcIris(ex, y, r, k); mcGlint(ex - r * 0.32f, y - r * 0.38f * k, r * 0.36f, k); mcGlint(ex + r * 0.4f, y + r * 0.1f * k, r * 0.16f, k); }
 }
 // Bocca: da serena (0) a preoccupata (1); parlando si chiude in un ovale che si apre a sillabe, centrato su yt
 void mcMouth(float x, float y0, float hw0, float d0, float d2, float y1, float hw1, float d1, float yt, float w, float t) {
@@ -212,255 +245,330 @@ void mcFace(float x, float y, float d, float s, float t, uint16_t cheek) {
   mcEyes(x, y, d, s, t);
   if (k > 0.05f) for (int i = -1; i <= 1; i += 2) mcL(x + i * (d + 0.5f + 3.5f * k), y - 7.5f + 1.5f * k, x + i * (d + 0.5f - 3.5f * k), y - 7.5f - 1.5f * k, 2 * k, MC_INK);
   mcMouth(x, y + 7, 4, 2.5f, 0, y + 10.2f, 3.6f, -2.2f, y + 8, 2.2f, t);
-  if (c > 0.05f) for (int i = -1; i <= 1; i += 2) mcE(x + i * (d + 6), y + 6, 3.5f * c, 2.2f * c, cheek);
+  if (c > 0.05f) for (int i = -1; i <= 1; i += 2) { mcSoft(x + i * (d + 6), y + 6, 4.7f * c, 3 * c, cheek, 90); mcSoft(x + i * (d + 6), y + 6, 3.3f * c, 2.1f * c, cheek, 190); }
 }
 inline uint16_t mcMix(uint16_t a, uint16_t b, float s) { return lerp565(a, b, (uint8_t)(constrain(s, 0.0f, 1.0f) * 255)); }
 #define MC_PINK RGB565(249, 168, 192)
-inline uint16_t mcShadow() { return darkMode ? RGB565(28, 42, 58) : RGB565(208, 216, 230); }
 
 // ======================= Personaggi =======================
+// ======================= Sagome curve =======================
+// Poligono qualsiasi, anche con rientranze. Le righe con un solo tratto (quasi tutte) passano da mcRow, le altre sommano la copertura.
+void mcFill(const float *pt, int n, uint16_t c) {
+  static float X[140], Y[140], cov[242]; float y0 = 1e6f, y1 = -1e6f;
+  if (n > 140) return;
+  for (int i = 0; i < n; i++) { X[i] = mcX(pt[2 * i]); Y[i] = mcY(pt[2 * i + 1]); if (Y[i] < y0) y0 = Y[i]; if (Y[i] > y1) y1 = Y[i]; }
+  int p0, p1; mcRange(y0, y1, p0, p1); mcSh = !mcFlat(c);
+  for (int p = p0; p < p1; p++) {
+    float xs[4][12]; int k[4] = {0, 0, 0, 0};
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      const float ya = Y[i], yb = Y[j], lo = ya < yb ? ya : yb, hi = ya < yb ? yb : ya;
+      if (hi <= p || lo > p + 1 || lo == hi) continue;
+      const float m = (X[j] - X[i]) / (yb - ya);
+      for (int q = 0; q < 4; q++) {
+        const float yy = p + 0.125f + 0.25f * q; if (lo > yy || hi <= yy || k[q] >= 12) continue;
+        const float x = X[i] + m * (yy - ya); int z = k[q]++;
+        while (z > 0 && xs[q][z - 1] > x) { xs[q][z] = xs[q][z - 1]; z--; }
+        xs[q][z] = x;
+      }
+    }
+    if (k[0] <= 2 && k[1] <= 2 && k[2] <= 2 && k[3] <= 2) {
+      float a[4], b[4]; for (int q = 0; q < 4; q++) { a[q] = k[q] == 2 ? xs[q][0] : 0; b[q] = k[q] == 2 ? xs[q][1] : 0; }
+      mcRow(p, a, b, c); continue;
+    }
+    float lo = 1e6f, hi = -1e6f;
+    for (int q = 0; q < 4; q++) if (k[q]) { if (xs[q][0] < lo) lo = xs[q][0]; if (xs[q][k[q] - 1] > hi) hi = xs[q][k[q] - 1]; }
+    if (hi <= 0 || lo >= mc.w || hi <= lo) continue;
+    const int a = lo < 0 ? 0 : (int)lo, b = hi >= mc.w ? mc.w : (int)ceilf(hi); for (int x = a; x < b; x++) cov[x] = 0;
+    for (int q = 0; q < 4; q++) for (int i = 0; i + 1 < k[q]; i += 2) {
+      const float l = xs[q][i] > 0 ? xs[q][i] : 0, r = xs[q][i + 1] < mc.w ? xs[q][i + 1] : mc.w; if (r <= l) continue;
+      const int il = (int)l, ir = (int)r < b - 1 ? (int)r : b - 1;
+      if (il >= ir) { cov[il] += r - l; continue; }
+      cov[il] += il + 1 - l; for (int x = il + 1; x < ir; x++) cov[x] += 1; cov[ir] += r - ir;
+    }
+    uint16_t cc[2] = {c, c}; if (mcSh) { cc[0] = mcShade(c, p); cc[1] = mcC2; }
+    uint16_t *row = mc.buf + p * mc.w;
+    for (int x = a; x < b; x++) { const uint16_t f = cc[(x + p) & 1]; if (cov[x] > 3.98f) row[x] = f; else if (cov[x] > 0.05f) row[x] = blend565(f, row[x], (uint8_t)(cov[x] * 63.75f)); }
+  }
+  mcSh = false;
+}
+// Curva chiusa morbida che passa per i punti (Catmull-Rom). band = la luce segue questa forma
+void mcBlob(const float *p, int n, uint16_t c, bool band = false) {
+  static float q[280]; int m = 0; const int S = n > 22 ? 4 : 6;
+  for (int i = 0; i < n; i++) {
+    const float *a = p + 2 * ((i + n - 1) % n), *b = p + 2 * i, *d = p + 2 * ((i + 1) % n), *e = p + 2 * ((i + 2) % n);
+    for (int k = 0; k < S; k++) { const float u = k / (float)S, u2 = u * u, u3 = u2 * u; for (int z = 0; z < 2; z++) q[m++] = 0.5f * (2 * b[z] + (d[z] - a[z]) * u + (2 * a[z] - 5 * b[z] + 4 * d[z] - e[z]) * u2 + (3 * b[z] - a[z] - 3 * d[z] + e[z]) * u3); }
+  }
+  const float g0 = mcG0, g1 = mcG1;
+  if (!mcLock) { float lo = 1e6f, hi = -1e6f; for (int i = 1; i < m; i += 2) { lo = min(lo, q[i]); hi = max(hi, q[i]); } mcG0 = lo; mcG1 = hi; }
+  mcFill(q, m / 2, c); if (!band) { mcG0 = g0; mcG1 = g1; }
+}
+// Forma simmetrica: meta' destra dall'alto in basso come (distanza dal centro, y); primo e ultimo punto sull'asse
+void mcSym(float cx, const float *h, int n, uint16_t c, bool band = true) {
+  float p[80]; int m = 0;
+  for (int i = 0; i < n; i++) { p[m++] = cx + h[2 * i]; p[m++] = h[2 * i + 1]; }
+  for (int i = n - 2; i > 0; i--) { p[m++] = cx - h[2 * i]; p[m++] = h[2 * i + 1]; }
+  mcBlob(p, m / 2, c, band);
+}
+template <class... A> void BLOB(uint16_t c, A... a) { const float p[] = {(float)a...}; mcBlob(p, sizeof...(a) / 2, c); }
+template <class... A> void SYM(float cx, uint16_t c, A... a) { const float p[] = {(float)a...}; mcSym(cx, p, sizeof...(a) / 2, c); }
+// Arto che si assottiglia: da (x0,y0) spesso w0 a (x1,y1) spesso w1, piegato di k
+void mcLimb(float x0, float y0, float x1, float y1, float w0, float w1, float k, uint16_t c) {
+  float dx = x1 - x0, dy = y1 - y0; const float L = sqrtf(dx * dx + dy * dy); dx /= L; dy /= L; const float nx = -dy, ny = dx, mx = (x0 + x1) / 2 + nx * k, my = (y0 + y1) / 2 + ny * k, wm = (w0 + w1) * 0.26f;
+  w0 /= 2; w1 /= 2;
+  BLOB(c, x0 - dx * w0, y0 - dy * w0, x0 + nx * w0, y0 + ny * w0, mx + nx * wm, my + ny * wm, x1 + nx * w1, y1 + ny * w1, x1 + dx * w1, y1 + dy * w1, x1 - nx * w1, y1 - ny * w1, mx - nx * wm, my - ny * wm, x0 - nx * w0, y0 - ny * w0);
+}
+// Foglia a punta con nervatura: base, punta, larghezza, curvatura
+void mcLeaf(float x0, float y0, float x1, float y1, float w, float k, uint16_t c, uint16_t v) {
+  const float dx = x1 - x0, dy = y1 - y0, L = sqrtf(dx * dx + dy * dy), nx = -dy / L, ny = dx / L;
+  auto P = [&](float u, float o, float *q) { const float e = k * 4 * u * (1 - u) + o; q[0] = x0 + dx * u + nx * e; q[1] = y0 + dy * u + ny * e; };
+  float p[16]; P(0, 0, p); P(0.3f, w, p + 2); P(0.65f, w * 0.85f, p + 4); P(0.97f, 0.6f, p + 6); P(1, 0, p + 8); P(0.65f, -w * 0.85f, p + 10); P(0.3f, -w, p + 12); P(0.03f, -0.5f, p + 14);
+  mcBlob(p, 8, c); float a[2], b[2], d[2]; P(0.06f, 0, a); P(0.45f, 0, b); P(0.8f, 0, d); mcL(a[0], a[1], b[0], b[1], 1.3f, v); mcL(b[0], b[1], d[0], d[1], 1.1f, v);
+}
+#define SH RGB565(34, 24, 84)
+inline void mcChin(float x, float y, float rx) { mcSoft(x, y, rx, 5, SH, 34); mcSoft(x, y - 1, rx * 0.8f, 3.5f, SH, 30); }
+
 void mcRana(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(74, 200, 110), RGB565(110, 165, 110), s), d = RGB565(46, 150, 84), l = RGB565(206, 246, 180);
-  mcE(60, 106, 36, 4, mcShadow());
-  mcE(31, 98, 14, 8, d); mcE(89, 98, 14, 8, d); mcE(60, 86, 31, 20, c);
-  mcE(42, 104, 9, 4, c); mcE(78, 104, 9, 4, c);
-  mcE(60, 56, 36, 23, c); mcC(40, 36, 12, c); mcC(80, 36, 12, c);
-  mcC(40, 36, 8.5f, MC_WHITE); mcC(80, 36, 8.5f, MC_WHITE);
-  mcE(60, 78 + 3 * b, 13 + 15 * b, 7 + 12 * b, l); mcE(53 - 4 * b, 73, 3 + 2 * b, 2 + b, MC_WHITE);
-  mcEyes(60, 37, 20, s, t, 3.6f);
-  mcMouth(60, 53.8f, 13.4f, 8.2f, 0, 58.9f, 5.7f, -2.9f, 59, 2.4f, t);
-  mcE(30, 56, 4.5f, 2.8f, MC_PINK); mcE(90, 56, 4.5f, 2.8f, MC_PINK);
+  const uint16_t c = mcMix(RGB565(86, 206, 116), RGB565(116, 168, 114), s), d = mcMix(RGB565(56, 168, 92), RGB565(84, 136, 90), s), l = RGB565(222, 248, 186);
+  const float hy = 52 - 1.5f * mp.late, w = 2 * b;
+  mcE(60, 107, 40, 4, mcShadow());
+  for (int i = -1; i <= 1; i += 2) {                                       // cosce raccolte e piedi con le dita
+    BLOB(d, 60 + i * 20, 82, 60 + i * 34, 78, 60 + i * 42, 88, 60 + i * 40, 101, 60 + i * 26, 105, 60 + i * 17, 96);
+    for (int k = 0; k < 3; k++) mcC(60 + i * (30 + k * 6.5f), 105 - (k == 2), 3.8f, d);
+  }
+  SYM(60, c, 0, 64, 18, 68, 24 + w, 84, 23 + w, 99, 12, 106, 0, 107);
+  mcE(60, 86 + b, 13 + 8 * b, 12 + 6 * b, l);
+  for (int i = -1; i <= 1; i += 2) { mcLimb(60 + i * (21 + w), 79, 60 + i * 17, 102, 9, 7, i * 2.5f, c); for (int k = -1; k <= 1; k++) mcC(60 + i * 17 + k * 4.2f, 105, 2.9f, c); }
+  mcChin(60, 74, 17);
+  SYM(60, c, 0, hy - 14, 9, hy - 16, 14, hy - 27, 24, hy - 32, 34, hy - 26, 35, hy - 13, 42, hy + 2, 38, hy + 16, 22, hy + 24, 0, hy + 26);
+  for (int i = -1; i <= 1; i += 2) { mcC(60 + i * 24, hy - 19, 9, MC_WHITE); mcC(60 + i * 3, hy - 1, 0.9f, d); mcE(60 + i * 32, hy + 7, 4.5f, 2.8f, MC_PINK); }
+  mcEyes(60, hy - 18, 23.5f, s, t, 4.2f);
+  mcMouth(60, hy + 5, 17, 9.5f, 0, hy + 13, 6, -3, hy + 11, 2.4f, t);
 }
 void mcGermoglio(float b, float s, float t) {
-  const uint16_t pot = RGB565(226, 124, 84), rim = RGB565(242, 150, 106), g = mcMix(RGB565(84, 204, 110), RGB565(160, 170, 90), s), g2 = RGB565(50, 160, 84);
-  const float H = 24 + 14 * b, tip = 62 - H, bend = s * 12 + sinf(t * 1.1f) * 2, x = 60 + s * 12 + sinf(t * 1.1f - 0.5f) * 2.6f, L = 15 + 9 * mp.late, dr = s * 14 - 5 * mp.late;
-  mcE(60, 109, 28, 4, mcShadow());
-  mcL(60, 66, 60 + bend * 0.35f, 62 - H * 0.5f, 4.5f, g2); mcL(60 + bend * 0.35f, 62 - H * 0.5f, x, tip + 4, 4, g2);
-  const float my = 62 - H * 0.45f, mx = 60 + bend * 0.35f;
-  for (int i = -1; i <= 1; i += 2) for (int k = 0; k < 7; k++) { const float u = k / 6.0f; mcC(mx + i * (3 + L * 1.25f * u), my - 5 * sinf(u * 3.14f) - 4 * u * (1 + mp.late) + (dr + sinf(t * 1.1f - 0.9f + i * 0.5f) * 1.8f) * u, 1.5f + 6.2f * sinf(0.25f + u * 2.65f), g); }
-  // bocciolo; con la calma il fiore si apre poco a poco (negli esercizi si vede sbocciare)
+  const uint16_t pot = RGB565(232, 130, 92), rim = RGB565(248, 160, 116), g = mcMix(RGB565(96, 208, 116), RGB565(164, 172, 94), s), g2 = mcMix(RGB565(52, 160, 84), RGB565(122, 132, 70), s);
+  const float H = 26 + 12 * b, tip = 60 - H, x = 60 + s * 10 + sinf(t * 1.1f - 0.5f) * 2.6f, mx = 60 + s * 3 + sinf(t * 1.1f), my = 62 - H * 0.42f, L = 27 + 8 * mp.late, dr = s * 16 - 6 * mp.late;
+  mcE(60, 109, 30, 4, mcShadow());
+  mcL(60, 68, mx, my, 4.5f, g2); mcL(mx, my, x, tip + 3, 4, g2);
+  for (int i = -1; i <= 1; i += 2) { const float w = sinf(t * 1.1f - 0.9f + i * 0.5f) * 2; mcLeaf(mx, my + 1, mx + i * L, my - 9 + dr + w, 8.5f, i * (-7 - 2 * b), g, g2); }
   const float fl = constrain((0.42f - s) / 0.2f, 0.0f, 1.0f);
   if (fl < 1) {
-    mcE(x, tip - 1, 5 + 2 * b, 7.5f + 3 * b, mcMix(RGB565(252, 150, 195), RGB565(214, 150, 170), s));
-    mcClipY = tip + 12; mcE(x, tip + 5 + 2 * b, 5.5f + 2 * b, 4 + b, g2); mcClipY = 1e6f;
+    const uint16_t pk = mcMix(RGB565(252, 150, 195), RGB565(214, 150, 170), s); const float r = 6 + 1.5f * b;
+    BLOB(pk, x, tip - 12 - 3 * b, x + r * 0.75f, tip - 5, x + r, tip + 1, x, tip + 6, x - r, tip + 1, x - r * 0.75f, tip - 5);
+    for (int i = -1; i <= 1; i += 2) mcLeaf(x, tip + 7, x + i * (r + 1), tip - 2, 2.6f, i * 2, g2, g2);
   }
   if (fl > 0) {
-    for (int i = 0; i < 6; i++) { const float a = i * 1.0472f + t * 0.15f, q = (6 + 2 * b) * fl; mcC(x + cosf(a) * q, tip + sinf(a) * q, (4.5f + 1.5f * b) * (0.4f + 0.6f * fl), RGB565(252, 170, 205)); }
-    mcC(x, tip, (4.5f + b) * fl, RGB565(253, 212, 80));
+    for (int i = 0; i < 5; i++) { const float a = -1.5708f + i * 1.256637f + sinf(t * 0.5f) * 0.1f, R = (14 + 3 * b) * (0.35f + 0.65f * fl), ca = cosf(a), sa = sinf(a), w = R * 0.46f;
+      BLOB(RGB565(254, 168, 206), x + ca * 2, tip + sa * 2, x + ca * R * 0.55f - sa * w, tip + sa * R * 0.55f + ca * w, x + ca * R * 0.95f - sa * w * 0.6f, tip + sa * R * 0.95f + ca * w * 0.6f, x + ca * R * 0.95f + sa * w * 0.6f, tip + sa * R * 0.95f - ca * w * 0.6f, x + ca * R * 0.55f + sa * w, tip + sa * R * 0.55f - ca * w); }
+    mcC(x, tip, (4.8f + b) * fl, RGB565(253, 212, 80));
   }
-  const float p[8] = {34, 70, 86, 70, 80, 106, 40, 106}; mcPoly(p, 4, pot); mcR(30, 64, 60, 12, 4, rim);
+  mcE(60, 107, 23, 3.6f, rim);
+  SYM(60, pot, 0, 68, 24, 69, 28, 80, 26, 94, 18, 105, 0, 107);
+  mcSoft(60, 76, 25, 3, RGB565(110, 40, 40), 60);
+  mcR(30, 63, 60, 11, 5.5f, rim);
   mcFace(60, 86, 11, s, t, RGB565(255, 176, 150));
 }
-void mcGattino(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(250, 176, 92), RGB565(206, 156, 110), s), d = RGB565(222, 132, 54), w = RGB565(255, 243, 222);
-  const float tw = 7 + 4 * mp.worry, ph = t * 1.3f + mp.sp * 5, hy = 47 - 2.5f * mp.late;
-  mcE(60, 107, 34, 4, mcShadow());
-  float px = 82, py = 98; for (int i = 1; i <= 10; i++) { const float u = i / 10.0f, x = 82 + 22 * sinf(u * 2.0f) + 5.5f * u * sinf(ph - 1.6f * u), y = 98 - 42 * u * u; mcL(px, py, x, y, tw, i > 7 ? d : c); px = x; py = y; }
-  mcE(60, 88, 23 + 6 * b, 20 + 2 * b, c); mcE(60, 92, 13 + 6 * b, 14 + 2 * b, w);
-  mcE(48, 104, 8, 4.5f, w); mcE(72, 104, 8, 4.5f, w);
-  const float ex = 9 * mp.worry;
-  for (int i = -1; i <= 1; i += 2) { mcT(60 + i * 29, hy - 2, 60 + i * (27 + ex), hy - 32 + ex * 1.3f, 60 + i * 8, hy - 20, c); mcT(60 + i * 24, hy - 8, 60 + i * (24 + ex * 0.8f), hy - 25 + ex * 1.2f, 60 + i * 13, hy - 18, MC_PINK); }
-  mcE(60, hy, 31, 25, c);
-  mcL(60, hy - 23, 60, hy - 15, 3.5f, d); mcL(51, hy - 21, 52, hy - 15, 3, d); mcL(69, hy - 21, 68, hy - 15, 3, d);
-  mcE(60, hy + 12, 12, 8, w); mcEyes(60, hy, 13, s, t); mcT(57, hy + 6, 63, hy + 6, 60, hy + 9.5f, RGB565(236, 110, 130));
-  mcMouth(60, hy + 10.5f, 6, 0, 2.5f, hy + 13.4f, 2.8f, -1.5f, hy + 14, 1.9f, t);
-  const uint16_t wh = darkMode ? w : d; for (int i = -1; i <= 1; i += 2) { mcL(60 + i * 23, hy + 9, 60 + i * 38, hy + 6, 1.2f, wh); mcL(60 + i * 23, hy + 13, 60 + i * 37, hy + 15, 1.2f, wh); }
+void mcTail(float x0, float y0, float ph, float w, uint16_t c, uint16_t d) {   // coda a S che si arriccia in punta
+  for (int i = 0; i <= 22; i++) { const float u = i / 22.0f, x = x0 + 27 * sinf(u * 2.3f) + 5.5f * u * sinf(ph - 1.6f * u) - 3 * u * u, y = y0 - 46 * u * u + 6 * u * u * u; mcC(x, y, w * (1 - 0.18f * u), i > 16 ? d : c); }
 }
-// Di profilo, guarda a sinistra
-void mcSqualo(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(112, 176, 230), RGB565(138, 158, 182), s), d = mcMix(RGB565(78, 140, 200), RGB565(106, 126, 152), s), w = darkMode ? RGB565(244, 250, 255) : RGB565(214, 229, 246);
-  const float ph = t * 1.6f + mp.sp * 5, tl = sinf(ph) * 2.5f, tt = sinf(ph - 0.8f) * 3.2f, rx = 32 + 3 * b, ry = 23 + 6 * b, y = 67 - 4 * b, top = y - ry;
-  mcE(56, 109, 31 - 4 * b, 3.5f, mcShadow());
-  // coda a mezzaluna, punte tonde
-  const float ex = 95, ey = y - 7 + tl;       // le punte seguono in ritardo (tt)
-  { const float p[12] = {ex - 3, ey - 2, ex + 7, ey - 9, ex + 14, ey - 24 + tt, ex + 18, ey - 23 + tt, ex + 16, ey - 8, ex + 9, ey + 2}; mcPoly(p, 6, d); mcC(ex + 16, ey - 23 + tt, 2, d); }
-  { const float p[10] = {ex - 3, ey - 1, ex + 9, ey - 4, ex + 13, ey + 4, ex + 15, ey + 14 + tt, ex + 11, ey + 15 + tt}; mcPoly(p, 5, d); mcC(ex + 13, ey + 14.5f + tt, 2, d); }
-  // pinna sul dorso: bordo davanti curvo, punta tonda piegata indietro
-  { const float p[16] = {42, top + 7, 48, top - 3, 55, top - 11, 64, top - 17, 69, top - 17, 67, top - 9, 68, top - 1, 73, top + 9}; mcPoly(p, 8, d); mcC(66.8f, top - 16, 2.6f, d); }
-  // corpo: testa grande che si assottiglia verso la coda
-  for (int i = 0; i <= 12; i++) { const float u = i / 12.0f; mcC(54 + 43 * u, y - 7 * u * u + tl * u * u, (ry - 1) * (1 - u) * (1 - 0.1f * u) + 4.5f * u, c); }
-  mcE(48, y, rx, ry, c);
-  mcE(27, y - 1, 17, 12 + b, c);                                          // muso a punta
-  mcE(47, y + ry * 0.52f, rx * 0.76f, ry * 0.45f, w);                     // pancia
-  for (int k = 0; k < 3; k++) mcA(61 + k * 5, y - 3, 6, 0.8f, 1.2f, 1.7f, d);   // branchie
-  // pinna davanti
-  { const float f = sinf(ph - 1.2f) * 2.5f - 5 * mp.late, p[8] = {54, y + 7, 66, y + 6, 76, y + 21 + f, 72, y + 23 + f}; mcPoly(p, 4, d); mcC(73.8f, y + 21.5f + f, 2.3f, d); mcE(60, y + 7, 6, 3, d); }
-  // musetto
-  const float ox = 36, oy = y - 5;
-  const float k = mcEye(ox, oy, 5.4f + s, 6.4f + s, 5.5f, 2.6f, t), g = 1 - mp.worry;
-  mcGlint(ox - 1.8f, oy - 2.4f * k, 2.3f, k); mcGlint(ox + 2, oy + 2.4f * k, 1.1f, k);
-  if (g < 0.95f) mcL(ox - 0.5f - 4.5f * (1 - g), oy - 11 - (1 - g), ox - 0.5f + 4.5f * (1 - g), oy - 11 + (1 - g), 2 * (1 - g), MC_INK);
-  // sorriso aperto con due dentini: parlando la mascella sale e scende; se si preoccupa si richiude in una linea
-  const float m = y + 6.5f, q = g * mcLerp(1, 0.25f + 0.9f * mcSyl(t), mp.talk), hx = 0.5f + 0.5f * g;
-  if (q > 0.06f) {
-    const float p[12] = {28 - 8.5f * hx, m, 28 + 8.5f * hx, m, 28 + 7 * hx, m + 4.5f * q, 28 + 3 * hx, m + 7.6f * q, 28 - 2 * hx, m + 7.6f * q, 28 - 6.5f * hx, m + 4.5f * q}; mcPoly(p, 6, RGB565(150, 50, 80));
-    mcE(28.5f, m + 6 * q, 3.6f * hx, 1.6f * q, RGB565(250, 130, 150));
-    const float z = 3.6f * (q < 1 ? q : 1); mcT(28 - 6.5f * hx, m, 28 - 2 * hx, m, 28 - 4.3f * hx, m + z, MC_WHITE); mcT(28 + 2 * hx, m, 28 + 6.5f * hx, m, 28 + 4.2f * hx, m + z, MC_WHITE);
+void mcGattino(float b, float s, float t) {
+  const uint16_t c = mcMix(RGB565(252, 182, 100), RGB565(208, 160, 116), s), d = mcMix(RGB565(226, 138, 60), RGB565(180, 126, 84), s), w = RGB565(255, 244, 226);
+  const float hy = 48 - 2.5f * mp.late, e = 9 * mp.worry, q = 3 * b;
+  mcE(60, 107, 34, 4, mcShadow()); mcG0 = 40; mcG1 = 108;
+  mcTail(76, 100, t * 1.3f + mp.sp * 5, 4.2f + 2 * mp.worry, c, d);
+  SYM(60, c, 0, 62, 14, 66, 21 + q, 80, 29 + q, 96, 23, 106, 0, 107);
+  SYM(60, w, 0, 68, 9 + q * 0.6f, 72, 11 + q, 82, 6, 90, 0, 95);
+  for (int i = -1; i <= 1; i += 2) {
+    mcCurve(60 + i * (20 + q), 92, 6, -5, 0, 1.5f, d);                                    // coscia
+    mcLimb(60 + i * 8, 84, 60 + i * 8.5f, 102, 9, 9.5f, 0, c); mcE(60 + i * 9, 104, 7, 4.2f, w); mcL(60 + i * 9 - 2, 104, 60 + i * 9 - 2, 106, 0.9f, d); mcL(60 + i * 9 + 2, 104, 60 + i * 9 + 2, 106, 0.9f, d);
   }
-  mcCurve(28, mcLerp(y + 12, m, g), mcLerp(4, 8, g), -2.5f * (1 - g), 0, mcLerp(2.2f, 1.5f, g), MC_INK);
-  if (g > 0.5f) mcL(36, m, 36 + 2.5f * (2 * g - 1), m - 2.6f * (2 * g - 1), 1.5f, MC_INK);                   // angolo all'insu'
-  if (mp.talk * (1 - g) > 0.03f) mcE(28, y + 11, 3.4f, mp.talk * (1 - g) * (1.2f + 2.6f * mcSyl(t)), MC_INK);
-  if (g > 0.05f) mcE(46, y + 5, 4.4f * g, 2.8f * g, MC_PINK);
+  mcChin(60, 72, 13);
+  const float ex = 27 + e * 0.9f, ey = hy - 35 + e * 0.95f;
+  SYM(60, c, 0, hy - 20, 11, hy - 21, 17, hy - 27 + e * 0.25f, ex - 2, ey, ex + 2, ey + 1, 32 + e * 0.2f, hy - 15, 36, hy + 4, 30, hy + 17, 16, hy + 23, 0, hy + 24);
+  for (int i = -1; i <= 1; i += 2) BLOB(MC_PINK, 60 + i * 18, hy - 20 + e * 0.4f, 60 + i * (ex - 1), ey + 7, 60 + i * 29, hy - 14 + e * 0.3f);
+  BLOB(d, 60, hy - 21, 62.2f, hy - 19, 60, hy - 9, 57.8f, hy - 19); for (int i = -1; i <= 1; i += 2) BLOB(d, 60 + i * 8, hy - 21, 60 + i * 10.5f, hy - 19, 60 + i * 7, hy - 12, 60 + i * 6, hy - 19);
+  for (int i = -1; i <= 1; i += 2) mcE(60 + i * 6, hy + 13, 7.5f, 6, w);
+  mcEyes(60, hy + 2, 16, s, t, 3.8f); BLOB(RGB565(240, 120, 138), 56.8f, hy + 7, 63.2f, hy + 7, 60, hy + 10.5f);
+  mcMouth(60, hy + 11.5f, 6.5f, 0, 2.8f, hy + 15, 3, -1.6f, hy + 15, 1.9f, t);
+  for (int i = -1; i <= 1; i += 2) { mcE(60 + i * 25, hy + 11, 4, 2.5f, MC_PINK); mcL(60 + i * 29, hy + 6, 60 + i * 42, hy + 3, 1.1f, darkMode ? w : d); mcL(60 + i * 29, hy + 10, 60 + i * 42, hy + 11, 1.1f, darkMode ? w : d); }
 }
 void mcPesce(float b, float s, float t) {
-  const float r = 23 + 13 * b, sp = 3 + 9 * s;
-  const float wg = sinf(t * 2.2f + mp.sp * 4) * 3;                                         // la coda sventola
-  mcT(60 + r - 4, 60, 60 + r + 13 - fabsf(wg) * 0.4f, 48 + wg, 60 + r + 13 - fabsf(wg) * 0.4f, 74 + wg, RGB565(245, 158, 11));
-  for (int i = 0; i < 14; i++) {
-    const float a = i / 14.0f * 6.28318f + 0.2f;
-    mcT(60 + cosf(a - 0.12f) * r, 60 + sinf(a - 0.12f) * r, 60 + cosf(a) * (r + sp), 60 + sinf(a) * (r + sp),
-        60 + cosf(a + 0.12f) * r, 60 + sinf(a + 0.12f) * r, RGB565(217, 119, 6));
-  }
-  mcC(60, 60, r, RGB565(251, 191, 36)); mcE(60, 60 + r * 0.55f, r * 0.72f, r * 0.4f, RGB565(255, 243, 209));
-  mcFace(56, 56, 10, s, t, RGB565(251, 146, 60));
-  for (int i = 0; i < 3; i++) {                    // bollicine: nascono piccole, ondeggiano e svaniscono
+  const float r = 24 + 12 * b, rx = r * 1.08f, sp = 5 + 8 * s, wg = sinf(t * 2.2f + mp.sp * 4) * 3, X = 56;
+  const uint16_t c = RGB565(253, 196, 48), d = RGB565(240, 150, 26), w = RGB565(255, 246, 218);
+  const float tx = X + rx - 3;                                             // coda a ventaglio
+  BLOB(d, tx, 57, tx + 9, 50 + wg * 0.5f, tx + 18, 45 + wg, tx + 20, 51 + wg, tx + 16, 56 + wg, tx + 20, 61 + wg, tx + 20, 69 + wg, tx + 17, 72 + wg, tx + 8, 67 + wg * 0.5f, tx, 64);
+  BLOB(d, X - 9, 62 - r, X - 1, 52 - r + 2, X + 9, 50 - r + wg * 0.3f, X + 8, 56 - r, X + 13, 64 - r);          // pinna sul dorso
+  for (int i = 0; i < 13; i++) { const float a = i / 13.0f * 6.28318f + 0.5f, ca = cosf(a), sa = sinf(a), n = 3.6f; if (ca > 0.9f || sa < -0.93f) continue;
+    BLOB(d, X + ca * rx * 0.94f - sa * n, 60 + sa * r * 0.94f + ca * n, X + ca * (rx + sp) - sa * 0.7f, 60 + sa * (r + sp) + ca * 0.7f, X + ca * (rx + sp) + sa * 0.7f, 60 + sa * (r + sp) - ca * 0.7f, X + ca * rx * 0.94f + sa * n, 60 + sa * r * 0.94f - ca * n); }
+  mcE(X, 60, rx, r, c);
+  BLOB(w, X - rx * 0.93f, 60 + r * 0.22f, X - rx * 0.45f, 60 + r * 0.3f, X, 60 + r * 0.42f, X + rx * 0.5f, 60 + r * 0.3f, X + rx * 0.9f, 60 + r * 0.25f, X + rx * 0.66f, 60 + r * 0.72f, X, 60 + r * 0.97f, X - rx * 0.66f, 60 + r * 0.72f);
+  for (int i = 0; i < 3; i++) mcE(X + rx * (0.25f + i * 0.2f), 60 - r * (0.62f - i * 0.12f), 2.6f - i * 0.4f, 2 - i * 0.3f, d);
+  const float f = sinf(t * 2.2f - 0.8f) * 3; BLOB(d, X + rx * 0.5f, 62, X + rx * 0.5f + 9, 58 + f, X + rx * 0.5f + 13, 64 + f, X + rx * 0.5f + 8, 69 + f, X + rx * 0.5f, 68);   // pinna laterale
+  mcFace(X - 6, 55, 11, s, t, RGB565(251, 146, 60));
+  for (int i = 0; i < 3; i++) {
     float u = t * 1.71f / 6.283185f + i / 3.0f; u -= floorf(u);
-    const float q = (2.0f + i * 0.8f) * mcEase(u * 5) * mcEase((1 - u) * 5), x = 30 - i * 3 + 1.5f * sinf(u * 9 + i), y = 46 - 35 * u;
+    const float q = (2.0f + i * 0.8f) * mcEase(u * 5) * mcEase((1 - u) * 5), x = 22 - i * 3 + 1.5f * sinf(u * 9 + i), y = 46 - 35 * u;
     if (q > 0.5f) { mcC(x, y, q, RGB565(125, 211, 252)); mcC(x, y, q - 1.2f, COL_BG); }
   }
 }
-void mcFlame(float k, float h, float b, float f, uint16_t c) {
-  const float H = 78 * h * k, W = 27 * k * (0.9f + 0.1f * b), B = 102;
-  const float q[4][8] = {                          // 4 curve di Bezier: punta, fianco destro, base, fianco sinistro
-    {60 + f * k, B - H, 60 + W * 0.3f + f * 0.5f, B - H * 0.7f, 60 + W * 1.25f, B - H * 0.5f, 60 + W, B - H * 0.22f},
-    {60 + W, B - H * 0.22f, 60 + W * 0.9f, B - H * 0.06f, 60 + W * 0.45f, B, 60, B},
-    {60, B, 60 - W * 0.45f, B, 60 - W * 0.9f, B - H * 0.06f, 60 - W, B - H * 0.22f},
-    {60 - W, B - H * 0.22f, 60 - W * 1.25f, B - H * 0.5f, 60 - W * 0.3f + f * 0.5f, B - H * 0.7f, 60 + f * k, B - H}};
-  float p[48];
-  for (int j = 0; j < 4; j++) for (int i = 0; i < 6; i++) {
-    const float u = i / 6.0f, v = 1 - u, a0 = v * v * v, a1 = 3 * v * v * u, a2 = 3 * v * u * u, a3 = u * u * u;
-    for (int d = 0; d < 2; d++) p[(j * 6 + i) * 2 + d] = a0 * q[j][d] + a1 * q[j][2 + d] + a2 * q[j][4 + d] + a3 * q[j][6 + d];
-  }
-  mcPoly(p, 24, c);
-}
 void mcFiammella(float b, float s, float t) {
-  const float h = 0.8f + 0.28f * b + 0.012f * sinf(t * 4.3f), ph = t * 3 + mp.sp * 12, a = 1.5f + s * 4.5f;
-  auto f = [&](float lag) { return a * (0.75f * sinf(ph - lag) + 0.25f * sinf(ph * 2 - lag + 1)); };      // l'esterno segue il cuore della fiamma
-  mcFlame(1, h, b, f(0.9f), RGB565(249, 115, 22)); mcFlame(0.78f, h, b, f(0.45f), RGB565(251, 191, 36)); mcFlame(0.5f, h, b, f(0), RGB565(255, 240, 184));
-  mcFace(60, 82, 9, s, t, RGB565(251, 113, 133));
-  mcR(38, 104, 44, 6, 3, RGB565(139, 94, 60));
+  const float h = 0.86f + 0.24f * b + 0.012f * sinf(t * 4.3f), ph = t * 3 + mp.sp * 12, a = 1.5f + s * 4.5f, B = 101;
+  auto f = [&](float lag) { return a * (0.75f * sinf(ph - lag) + 0.25f * sinf(ph * 2 - lag + 1)); };
+  mcE(60, 109, 32, 4, mcShadow());
+  const uint16_t lg = RGB565(146, 98, 66), l2 = RGB565(222, 178, 130);     // due legnetti incrociati
+  mcL(40, 99, 78, 107, 8, lg); mcC(79, 107, 2.6f, l2); mcL(80, 99, 42, 107, 8, mcTone(lg, 0.2f)); mcC(41, 107, 2.6f, l2);
+  const uint16_t C[3] = {RGB565(250, 112, 34), RGB565(253, 184, 44), RGB565(255, 238, 176)}; const float K[3] = {1, 0.76f, 0.52f};
+  for (int i = 0; i < 3; i++) {
+    const float k = K[i], H = 82 * h * k, W = 31 * k, e = f(0.9f - 0.45f * i), l = i < 2 ? 1 : 0;      // fiamma con due lingue laterali
+    BLOB(C[i], 61 + e, B - H, 64 + e * 0.7f + W * 0.1f, B - H * 0.84f, 60 + W * 0.52f, B - H * 0.66f, 60 + W * (0.8f + 0.1f * l) + e * 0.5f, B - H * (0.52f + 0.1f * l), 60 + W * 0.98f, B - H * 0.34f, 60 + W * 0.86f, B - H * 0.12f, 60 + W * 0.45f, B,
+         60 - W * 0.45f, B, 60 - W * 0.88f, B - H * 0.13f, 60 - W * 0.96f, B - H * 0.3f, 60 - W * (0.82f + 0.1f * l) + e * 0.5f, B - H * (0.44f + 0.08f * l), 60 - W * 0.58f, B - H * 0.5f, 60 - W * 0.3f + e * 0.3f, B - H * 0.72f, 57 + e * 0.8f, B - H * 0.9f);
+  }
+  mcFace(60, 82, 10, s, t, RGB565(251, 113, 133));
 }
 void mcFantasmino(float b, float s, float t) {
-  const float y = 20 - 16 * b, yl = 20 - 16 * mp.late, x = 60 + sinf(t * 0.8f) * 1.5f + sinf(t * 16) * 1.1f * mp.worry, xl = 60 + sinf(t * 0.8f - 0.7f) * 2;   // l'orlo resta indietro
-  const uint16_t c = darkMode ? mcMix(RGB565(243, 246, 255), RGB565(170, 184, 220), s)
-                              : mcMix(RGB565(190, 200, 238), RGB565(140, 152, 200), s);
+  const float y = 18 - 14 * b, yl = 18 - 14 * mp.late, x = 60 + sinf(t * 0.8f) * 1.5f + sinf(t * 16) * 1.1f * mp.worry, xl = 60 + sinf(t * 0.8f - 0.7f) * 3.5f;
+  const uint16_t c = darkMode ? mcMix(RGB565(243, 246, 255), RGB565(170, 184, 220), s) : mcMix(RGB565(190, 200, 238), RGB565(140, 152, 200), s);
+  const float am = (y + yl) / 2 + 3 * sinf(t * 1.6f) - 4 * b;
   mcE(60, 109, 20 - 5 * b, 3, mcShadow());
-  mcC(x, 44 + y, 25, c); { const float p[8] = {x - 25, 44 + y, x + 25, 44 + y, xl + 25, 78 + yl, xl - 25, 78 + yl}; mcPoly(p, 4, c); }
-  for (int i = 0; i < 4; i++) mcC(xl - 18.7f + i * 12.5f, 78 + yl + sinf(t * 2.4f - i * 0.9f) * 1.6f, 6.3f, c);
-  mcE(x - 26, 58 + (y + yl) * 0.5f, 5, 8, c); mcE(x + 26, 58 + (y + yl) * 0.5f, 5, 8, c);
-  mcFace(x, 46 + y, 9, s, t, MC_PINK);
+  float p[80]; int n = 0; auto P = [&](float px, float py) { p[n++] = px; p[n++] = py; };      // lenzuolo unico: testa, manine, orlo a onde
+  P(x, 17 + y); P(x + 17, 21 + y); P(x + 26, 35 + y); P(x + 27, 48 + y); P(x + 35, 47 + am); P(x + 40, 51 + am); P(x + 37, 58 + am); P(x + 29, 63 + am);
+  for (int i = 0; i < 4; i++) {                                            // quattro lobi tondi
+    const float X = xl + 22.5f - i * 15, Y = 84 + yl + 1.8f * sinf(t * 2.4f - i * 1.3f) - (i == 0 || i == 3 ? 2 : 0);
+    P(X + 5.8f, Y); P(X, Y + 5); P(X - 5.8f, Y); if (i < 3) P(X - 7.5f, Y - 5);
+  }
+  P(x - 29, 63 + am); P(x - 37, 58 + am); P(x - 40, 51 + am); P(x - 35, 47 + am); P(x - 27, 48 + y); P(x - 26, 35 + y); P(x - 17, 21 + y);
+  mcBlob(p, n / 2, c, true);
+  mcSoft(x - 11, 27 + y, 6, 4, 0xFFFF, 90);
+  mcFace(x, 45 + y, 11, s, t, MC_PINK);
 }
-// Bambu' in mano, che ondeggia
+void mcSqualo(float b, float s, float t) {
+  const uint16_t c = mcMix(RGB565(112, 180, 234), RGB565(138, 160, 184), s), d = mcMix(RGB565(78, 142, 204), RGB565(106, 128, 154), s), w = darkMode ? RGB565(246, 251, 255) : RGB565(218, 232, 248);
+  const float ph = t * 1.6f + mp.sp * 5, tl = sinf(ph) * 2.5f, tt = sinf(ph - 0.8f) * 3.2f, q = 4 * b, y = 66 - 4 * b, ey = y - 6 + tl, top = y - 25 - q;
+  mcE(56, 109, 32 - 4 * b, 3.5f, mcShadow());
+  BLOB(d, 90, ey - 1, 98, ey - 9, 105, ey - 25 + tt, 110, ey - 29 + tt, 111, ey - 20 + tt, 105, ey - 2, 109, ey + 10 + tt, 107, ey + 16 + tt, 102, ey + 13 + tt, 97, ey + 6);          // coda a falce
+  BLOB(d, 44, top + 9, 51, top - 5, 62, top - 17, 69, top - 19, 69, top - 12, 67, top - 2, 74, top + 12);                                                        // pinna sul dorso
+  BLOB(d, 78, y + 8, 84, y + 9, 91, y + 17 + tl, 86, y + 18 + tl, 79, y + 14);                                                                       // pinnetta dietro
+  { const float p[] = {7, y - 1, 11, y - 11, 24, y - 21 - q * 0.6f, 42, top, 62, top + 4, 80, y - 13 + tl * 0.4f, 95, ey - 4, 96, ey + 4, 82, y + 8 + tl * 0.4f, 64, y + 19 + q * 0.6f, 42, y + 24 + q, 22, y + 18 + q * 0.5f, 10, y + 8}; mcBlob(p, 13, c, true); }
+  BLOB(w, 9, y + 4, 22, y + 5, 42, y + 8, 62, y + 9, 79, y + 8 + tl * 0.4f, 64, y + 18 + q * 0.6f, 42, y + 23 + q, 22, y + 17 + q * 0.5f, 11, y + 9);      // pancia chiara fino alla coda
+  for (int k = 0; k < 3; k++) mcA(64 + k * 5, y - 4, 6, 0.8f, 1.2f, 1.6f, d);
+  const float f = sinf(ph - 1.2f) * 2.5f - 5 * mp.late; BLOB(d, 50, y + 6, 62, y + 6, 70, y + 14 + f * 0.5f, 76, y + 26 + f, 70, y + 26 + f, 60, y + 20 + f * 0.5f, 52, y + 13);
+  const float ox = 34, oy = y - 6;
+  const float k = mcEye(ox, oy, 5.6f + s, 6.6f + s, 5.5f, 2.6f, t), g = 1 - mp.worry;
+  mcIris(ox, oy, 6.2f, k); mcGlint(ox - 1.8f, oy - 2.4f * k, 2.3f, k); mcGlint(ox + 2, oy + 2.4f * k, 1.1f, k);
+  if (g < 0.95f) mcL(ox - 0.5f - 4.5f * (1 - g), oy - 11 - (1 - g), ox - 0.5f + 4.5f * (1 - g), oy - 11 + (1 - g), 2 * (1 - g), MC_INK);
+  const float m = y + 6, z0 = g * mcLerp(1, 0.25f + 0.9f * mcSyl(t), mp.talk), hx = 0.5f + 0.5f * g, mx = 25;
+  if (z0 > 0.06f) {
+    const float p[12] = {mx - 8.5f * hx, m, mx + 8.5f * hx, m, mx + 7 * hx, m + 4.5f * z0, mx + 3 * hx, m + 7.6f * z0, mx - 2 * hx, m + 7.6f * z0, mx - 6.5f * hx, m + 4.5f * z0}; mcPoly(p, 6, RGB565(150, 50, 80));
+    mcE(mx + 0.5f, m + 6 * z0, 3.6f * hx, 1.6f * z0, RGB565(250, 130, 150));
+    const float z = 3.6f * (z0 < 1 ? z0 : 1); mcT(mx - 6.5f * hx, m, mx - 2 * hx, m, mx - 4.3f * hx, m + z, MC_WHITE); mcT(mx + 2 * hx, m, mx + 6.5f * hx, m, mx + 4.2f * hx, m + z, MC_WHITE);
+  }
+  mcCurve(mx, mcLerp(y + 12, m, g), mcLerp(4, 8, g), -2.5f * (1 - g), 0, mcLerp(2.2f, 1.5f, g), MC_INK);
+  if (g > 0.5f) mcL(mx + 8, m, mx + 8 + 2.5f * (2 * g - 1), m - 2.6f * (2 * g - 1), 1.5f, MC_INK);
+  if (mp.talk * (1 - g) > 0.03f) mcE(mx, y + 11, 3.4f, mp.talk * (1 - g) * (1.2f + 2.6f * mcSyl(t)), MC_INK);
+  if (g > 0.05f) mcE(45, y + 4, 4.4f * g, 2.8f * g, MC_PINK);
+}
+void mcSole(float x, float y, float r, uint16_t c, uint16_t p) { mcE(x, y, r, r * 0.96f, c); mcE(x, y + r * 0.22f, r * 0.46f, r * 0.38f, p); for (int k = -1; k <= 1; k++) mcC(x + k * r * 0.45f, y - r * (k ? 0.34f : 0.5f), r * 0.17f, p); }   // zampa vista da sotto
 void mcPanda(float b, float s, float t) {
-  const uint16_t w = mcMix(darkMode ? RGB565(246, 249, 255) : RGB565(218, 226, 240), RGB565(196, 204, 218), s * 0.7f), k = RGB565(62, 68, 90), g = RGB565(96, 190, 104), g2 = RGB565(60, 150, 80);
-  const float hy = 46 - 2.5f * mp.late, hx = 60 + sinf(t * 0.9f) * 1.2f, q = 4 * mp.worry, sw = sinf(t * 1.1f - 0.6f) * 3;
-  mcE(60, 107, 34, 4, mcShadow());
-  mcE(60, 86, 25 + 6 * b, 20 + 2 * b, w);
-  for (int i = -1; i <= 1; i += 2) { mcE(60 + i * 20, 101, 12, 8, k); mcE(60 + i * 20, 101, 5.5f, 3.6f, RGB565(150, 150, 172)); }
-  mcL(92, 104, 93 + sw * 0.4f, 80, 4.5f, g); mcL(93 + sw * 0.4f, 80, 94 + sw, 56, 4, g); mcL(90.5f + sw * 0.4f, 80, 95.5f + sw * 0.4f, 80, 1.6f, g2);
-  mcL(94 + sw, 57, 103 + sw * 1.6f, 49, 4.5f, g2); mcL(94 + sw, 60, 86 + sw * 1.6f, 51, 4, g);
-  mcL(36 - 4 * b, 75, 45 - 3 * b, 90, 11, k); mcL(84 + 4 * b, 75, 92 + sw * 0.3f, 86, 11, k);
-  for (int i = -1; i <= 1; i += 2) mcC(hx + i * (24 + q * 0.6f), hy - 19 + q + 0.8f * sinf(t * 0.9f - 0.8f) * i, 9.5f, k);
-  mcE(hx, hy, 31, 25, w);
-  for (int i = -1; i <= 1; i += 2) { mcE(hx + i * 14, hy + 1, 9, 9.5f, k); mcE(hx + i * 16, hy + 4, 8.5f, 8, k); mcC(hx + i * 13.5f, hy, 6.4f, MC_WHITE); }
-  mcEyes(hx, hy, 13.5f, s, t, 3.2f);
-  mcE(hx, hy + 10, 3.8f, 2.5f, MC_INK);
-  mcMouth(hx, hy + 13.5f, 5.5f, 0, 2.4f, hy + 17.3f, 3, -1.6f, hy + 17, 1.9f, t);
-  for (int i = -1; i <= 1; i += 2) mcE(hx + i * 24, hy + 13, 3.6f, 2.3f, MC_PINK);
+  const uint16_t w = mcMix(darkMode ? RGB565(250, 251, 255) : RGB565(224, 230, 243), RGB565(200, 206, 220), s * 0.7f), k = RGB565(64, 68, 90), p = RGB565(214, 170, 184), g = RGB565(112, 200, 110), g2 = RGB565(64, 156, 82);
+  const float hy = 46 - 2.5f * mp.late, hx = 60 + sinf(t * 0.9f) * 1.2f, q = 4 * mp.worry, sw = sinf(t * 1.1f - 0.6f) * 3, v = 4 * b;
+  mcE(60, 107, 36, 4, mcShadow());
+  SYM(60, w, 0, 62, 17, 66, 27 + v, 82, 30 + v, 96, 22, 106, 0, 108);
+  SYM(60, k, 0, 64, 17, 66, 25 + v * 0.7f, 76, 15, 81, 0, 82);                                  // fascia scura sulle spalle
+  mcL(91, 104, 93 + sw * 0.5f, 74, 4.6f, g); mcL(93 + sw * 0.5f, 74, 95 + sw, 50, 4, g); mcL(90.5f + sw * 0.5f, 77, 95.3f + sw * 0.5f, 77, 1.5f, g2);
+  mcLeaf(95 + sw, 52, 108 + sw * 1.6f, 42, 3.4f, 1.5f, g, g2); mcLeaf(95 + sw, 54, 84 + sw * 1.6f, 41, 3.2f, -1.5f, g, g2); mcLeaf(94 + sw * 0.8f, 62, 108 + sw * 1.4f, 60, 3, 1.5f, g, g2);
+  mcLimb(39 - v * 0.6f, 74, 47 - v * 0.4f, 91, 13, 11, 3, k); mcLimb(81 + v * 0.6f, 74, 92 + sw * 0.3f, 85, 13, 11, -3, k);
+  for (int i = -1; i <= 1; i += 2) mcSole(60 + i * 21, 99, 10, k, p);
+  mcChin(60, 69, 14);
+  for (int i = -1; i <= 1; i += 2) { const float ex = hx + i * (25 + q * 0.6f), ey = hy - 19 + q + 0.8f * sinf(t * 0.9f - 0.8f) * i; mcC(ex, ey, 10, k); mcC(ex - i * 0.8f, ey + 1.5f, 5, RGB565(104, 100, 126)); }
+  SYM(hx, w, 0, hy - 26, 14, hy - 23.5f, 27, hy - 12, 35, hy + 5, 31, hy + 17, 17, hy + 24, 0, hy + 25);
+  for (int i = -1; i <= 1; i += 2) { BLOB(k, hx + i * 7, hy - 1, hx + i * 12, hy - 8, hx + i * 20, hy - 6, hx + i * 26, hy + 5, hx + i * 24, hy + 13, hx + i * 15, hy + 11); mcC(hx + i * 15, hy + 1, 6.6f, MC_WHITE); }
+  mcEyes(hx, hy + 1, 15, s, t, 3.8f);
+  BLOB(MC_INK, hx - 4, hy + 9.5f, hx, hy + 8.5f, hx + 4, hy + 9.5f, hx, hy + 13);
+  mcMouth(hx, hy + 14.5f, 5.5f, 0, 2.6f, hy + 18.3f, 3, -1.6f, hy + 18, 1.9f, t);
+  for (int i = -1; i <= 1; i += 2) mcE(hx + i * 27, hy + 16, 3.4f, 2.2f, MC_PINK);
 }
-// Cinque punte morbide che si muovono una dopo l'altra, e piccole scintille intorno
 void mcStella(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(255, 208, 76), RGB565(206, 190, 140), s), d = mcMix(RGB565(240, 168, 48), RGB565(172, 154, 116), s);
-  const float cy = 60 - 3 * b + 1.5f * sinf(t * 0.8f), rock = sinf(t * 0.7f) * 0.07f;
-  float x[10], y[10];
-  for (int i = 0; i < 10; i++) {
-    const float a = -1.5708f + i * 0.628319f + rock + (i & 1 ? 0 : 0.05f * sinf(t * 1.3f - i * 0.6f));
-    const float r = i & 1 ? 20 + 5 * b : 33 + 7 * b + 1.2f * sinf(t * 1.3f - i * 0.6f) - 3 * mp.worry; x[i] = 60 + cosf(a) * r; y[i] = cy + sinf(a) * r;
+  const uint16_t c = mcMix(RGB565(255, 212, 84), RGB565(208, 192, 142), s), d = mcMix(RGB565(242, 170, 52), RGB565(174, 156, 118), s);
+  const float cy = 61 - 3 * b + 1.5f * sinf(t * 0.8f), rock = sinf(t * 0.7f) * 0.07f; float p[40], q[40]; int n = 0;
+  for (int i = 0; i < 5; i++) {                                            // punte paffute: due punti in cima, uno in gola
+    const float wv = sinf(t * 1.3f - i * 1.2f), a = -1.5708f + i * 1.256637f + rock + 0.05f * wv, r = 41 + 7 * b + 1.2f * wv - 3 * mp.worry, g = a + 0.628319f, r2 = 26 + 5 * b;
+    const float A[4] = {a - 0.17f, a, a + 0.17f, g}, R[4] = {r * 0.93f, r, r * 0.93f, r2};
+    for (int k = 0; k < 4; k++) { p[n++] = 60 + cosf(A[k]) * R[k]; p[n++] = cy + sinf(A[k]) * R[k]; }
   }
-  mcE(60, 110, 20 - 4 * b, 3, mcShadow());
-  for (int z = 0; z < 2; z++) {                    // z = 0: bordo piu' scuro, spunta sotto
-    const float o = z ? 0 : 3; const uint16_t f = z ? c : d;
-    if (z) for (int i = 0; i < 10; i += 2) { const int l = (i + 9) % 10, r = i + 1; const float p[8] = {60, cy + o, x[l], y[l] + o, x[i], y[i] + o, x[r], y[r] + o}; mcPoly(p, 4, f); }
-    for (int i = 0; i < 10; i++) { const int j = (i + 1) % 10; mcL(x[i], y[i] + o, x[j], y[j] + o, 11, f); if (z && i & 1) mcL(60, cy + o, x[i], y[i] + o, 4, f); }      // l'ultima copre le giunzioni
-  }
-  mcE(51, cy - 17 - 3 * b, 3.4f, 2.2f, RGB565(255, 240, 184));
-  mcFace(60, cy + 1, 10, s, t, RGB565(251, 146, 100));
-  const float px[3] = {16, 104, 98}, py[3] = {30, 24, 96};
+  for (int i = 0; i < n; i++) q[i] = p[i] + (i & 1 ? 3.5f : 0);
+  mcE(60, 112, 20 - 4 * b, 3, mcShadow());
+  mcBlob(q, n / 2, d, true); mcBlob(p, n / 2, c, true);
+  mcSoft(53, cy - 20 - 3 * b, 4, 2.6f, 0xFFFF, 150); mcSoft(48.5f, cy - 14 - 2 * b, 1.6f, 1.3f, 0xFFFF, 150);
+  mcFace(60, cy + 2, 11.5f, s, t, RGB565(251, 146, 100));
+  const float px[3] = {13, 107, 104}, py[3] = {28, 22, 98};
   for (int i = 0; i < 3; i++) {
-    const float k = 0.5f + 0.5f * sinf(t * (0.9f + 0.2f * i) + i * 2.1f), r = 5.5f * mcEase(k); if (r < 0.8f) continue;
-    mcT(px[i] - r * 0.3f, py[i], px[i] + r * 0.3f, py[i], px[i], py[i] - r, c); mcT(px[i] - r * 0.3f, py[i], px[i] + r * 0.3f, py[i], px[i], py[i] + r, c);
-    mcT(px[i], py[i] - r * 0.3f, px[i], py[i] + r * 0.3f, px[i] - r, py[i], c); mcT(px[i], py[i] - r * 0.3f, px[i], py[i] + r * 0.3f, px[i] + r, py[i], c);
+    const float k = 0.5f + 0.5f * sinf(t * (0.9f + 0.2f * i) + i * 2.1f), r = 6 * mcEase(k), e = r * 0.24f; if (r < 0.8f) continue;
+    const float z[16] = {px[i], py[i] - r, px[i] + e, py[i] - e, px[i] + r, py[i], px[i] + e, py[i] + e, px[i], py[i] + r, px[i] - e, py[i] + e, px[i] - r, py[i], px[i] - e, py[i] - e}; mcFill(z, 8, c);
   }
 }
-// Falce di luna; una stellina pende dalla punta e dondola in ritardo
 void mcLuna(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(252, 230, 150), RGB565(190, 192, 206), s), d = mcMix(RGB565(232, 200, 112), RGB565(160, 164, 184), s), st = mcMix(RGB565(255, 200, 70), RGB565(196, 186, 150), s);
-  const float k = 1 + 0.17f * b, tl = 0.16f + sinf(t * 0.8f) * 0.05f, cx = 76, cy = 57 - 2 * b + sinf(t * 0.8f - 0.5f), R = 27 * k;
-  mcE(60, 110, 24 - 4 * b, 3, mcShadow());
-  constexpr int N = 36; float ox[N + 1], oy[N + 1], ix[N + 1], iy[N + 1];       // bordo esterno e interno
-  for (int i = 0; i <= N; i++) {
-    const float u = i / (float)N, a = 3.14159f + tl + (u - 0.5f) * 4.5f, r = (2 + 18 * powf(sinf(0.04f + u * 3.06f), 0.9f)) * k, ca = cosf(a), sa = sinf(a);
-    ox[i] = cx + ca * (R + r); oy[i] = cy + sa * (R + r); ix[i] = cx + ca * (R - r); iy[i] = cy + sa * (R - r);
-  }
-  const float hx = (ox[N] + ix[N]) * 0.5f, hy = (oy[N] + iy[N]) * 0.5f;
-  for (int z = 0; z < 2; z++) {                    // z = 0: bordo piu' scuro, spunta sotto. Spicchi sovrapposti: niente giunzioni
-    const float o = z ? 0 : 2.5f; const uint16_t f = z ? c : d;
-    for (int i = 0; i < N; i += 3) {
-      const int n = i + 4 <= N ? 4 : N - i; float p[20];
-      for (int q = 0; q <= n; q++) { p[2 * q] = ox[i + q]; p[2 * q + 1] = oy[i + q] + o; p[4 * n + 2 - 2 * q] = ix[i + q]; p[4 * n + 3 - 2 * q] = iy[i + q] + o; }
-      mcPoly(p, 2 * n + 2, f);
-    }
-    mcC((ox[0] + ix[0]) * 0.5f, (oy[0] + iy[0]) * 0.5f + o, 3.2f * k, f); mcC(hx, hy + o, 3.2f * k, f);
-  }
-  // crateri
-  mcE(cx + cosf(4.3f + tl) * R, cy + sinf(4.3f + tl) * R, 4 * k, 3 * k, d); mcC(cx + cosf(2.05f + tl) * R, cy + sinf(2.05f + tl) * R, 3.2f * k, d); mcC(cx + cosf(4.75f + tl) * R, cy + sinf(4.75f + tl) * R - 1, 1.9f * k, d);
-  const float an = sinf(t * 1.1f - 0.9f) * (0.16f + 0.1f * mp.worry), sx = hx + sinf(an) * 21, sy = hy + cosf(an) * 21;
-  mcL(hx, hy, sx, sy - 5, 1.2f, d);
-  for (int i = 0; i < 5; i++) { const float a = -1.5708f + i * 1.256637f - an; mcT(sx + cosf(a) * 7.5f, sy + sinf(a) * 7.5f, sx + cosf(a + 1.9f) * 3.6f, sy + sinf(a + 1.9f) * 3.6f, sx + cosf(a - 1.9f) * 3.6f, sy + sinf(a - 1.9f) * 3.6f, st); }
-  mcFace(cx - R * 0.98f, cy - 3, 8, s, t, RGB565(250, 170, 140));
+  const uint16_t c = mcMix(RGB565(253, 234, 160), RGB565(192, 194, 208), s), d = mcMix(RGB565(234, 204, 120), RGB565(162, 166, 186), s), cap = mcMix(RGB565(122, 134, 224), RGB565(112, 118, 160), s), w = darkMode ? RGB565(246, 248, 255) : RGB565(204, 212, 240);
+  const float k = 1 + 0.15f * b, tl = -0.10f + sinf(t * 0.8f) * 0.05f, cx = 72, cy = 62 - 2 * b + sinf(t * 0.8f - 0.5f), R = 27 * k;
+  mcE(60, 111, 24 - 4 * b, 3, mcShadow());
+  float p[60], q[60]; int n = 0; const int N = 13;                         // falce paffuta con la punta in basso affilata
+  auto A = [&](int i) { return 3.14159f + tl + (i / (float)N - 0.5f) * 4.5f; }; auto W = [&](int i) { const float u = i / (float)N; return (0.8f + 19.5f * powf(sinf(0.02f + u * 3.1f), 0.85f)) * k; };
+  const int E = 10;                                                         // la punta in alto sta sotto il berretto
+  for (int i = 0; i <= E; i++) { p[n++] = cx + cosf(A(i)) * (R + W(i)); p[n++] = cy + sinf(A(i)) * (R + W(i)); }
+  for (int i = E; i >= 0; i--) { p[n++] = cx + cosf(A(i)) * (R - W(i)); p[n++] = cy + sinf(A(i)) * (R - W(i)); }
+  for (int i = 0; i < n; i++) q[i] = p[i] + (i & 1 ? 3 : 0);
+  mcBlob(q, n / 2, d, true); mcBlob(p, n / 2, c, true);
+  mcE(cx + cosf(2.5f) * R, cy + sinf(2.5f) * (R + 8), 3.6f * k, 2.8f * k, d); mcC(cx + cosf(1.95f) * R, cy + sinf(1.95f) * R, 2.6f * k, d); mcC(cx + cosf(2.2f) * (R + 8), cy + sinf(2.2f) * (R + 9), 1.7f * k, d);
+  // berretto da notte: la punta ricade e il pompon dondola
+  const float a = 4.25f + tl, ro = R + 20 * k, ri = R - 17.5f * k, Ox = cx + cosf(a) * ro, Oy = cy + sinf(a) * ro, Ix = cx + cosf(a + 0.25f) * ri, Iy = cy + sinf(a + 0.25f) * ri, sg = sinf(t * 1.1f - 0.9f) * (4 + 2 * mp.worry), Tx = cx + 32 + sg, Ty = cy - 6 * k;
+  BLOB(cap, Ox, Oy, (Ox + cx) / 2 + 6, Oy - 9 * k, cx + 12, cy - 45 * k, cx + 27 + sg * 0.3f, cy - 33 * k, Tx + 3, Ty - 6, Tx, Ty, Tx - 5, Ty - 9, cx + 15 + sg * 0.2f, cy - 24 * k, Ix + 5, Iy - 1);
+  mcL(Ox, Oy, Ix, Iy, 8.5f, w); mcC(Tx, Ty + 2, 5.5f, w);
+  mcFace(cx - R * 1.0f, cy + 3, 9, s, t, RGB565(250, 170, 140));
 }
-// Orecchie grandi e morbide che seguono la testa
 void mcKoala(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(158, 172, 196), RGB565(140, 146, 160), s), d = mcMix(RGB565(124, 138, 166), RGB565(112, 118, 134), s), w = darkMode ? RGB565(238, 243, 252) : RGB565(218, 226, 240);
-  const float hy = 48 - 2.5f * mp.late, hx = 60 + sinf(t * 0.8f) * 1.2f, q = 5 * mp.worry;
-  mcE(60, 107, 32, 4, mcShadow());
-  mcE(60, 87, 23 + 6 * b, 19 + 2 * b, c); mcE(60, 91, 14 + 6 * b, 14 + 2 * b, w);
-  for (int i = -1; i <= 1; i += 2) { mcE(60 + i * 18, 102, 11, 7, d); mcL(60 + i * (22 + 5 * b), 78, 60 + i * (14 + 3 * b), 90, 9.5f, d); }
-  for (int i = -1; i <= 1; i += 2) {
-    const float ex = hx + i * (30 + 0.5f * q) + sinf(t * 0.8f - 0.7f) * 0.8f, ey = hy - 13 + q + 1.2f * sinf(t * 1.6f - 0.5f) + 3 * (mp.late - b);
-    mcC(ex, ey, 15, c); mcC(ex + i * 8, ey + 7, 6.5f, c); mcC(ex + i, ey + 1, 9, RGB565(244, 190, 206));
+  const uint16_t c = mcMix(RGB565(164, 178, 204), RGB565(144, 150, 166), s), d = mcMix(RGB565(130, 144, 174), RGB565(116, 122, 140), s), w = darkMode ? RGB565(242, 246, 254) : RGB565(222, 230, 243), n = RGB565(66, 70, 92);
+  const float hy = 48 - 2.5f * mp.late, hx = 60 + sinf(t * 0.8f) * 1.2f, q = 5 * mp.worry, v = 4 * b;
+  mcE(60, 107, 34, 4, mcShadow());
+  SYM(60, c, 0, 64, 15, 68, 23 + v, 82, 27 + v, 96, 20, 106, 0, 108);
+  SYM(60, w, 0, 70, 11 + v * 0.5f, 74, 15 + v, 87, 10, 99, 0, 102);
+  for (int i = -1; i <= 1; i += 2) { mcLimb(60 + i * (21 + v * 0.7f), 76, 60 + i * (11 + v * 0.5f), 90, 11, 9, -i * 3, d); mcSole(60 + i * 19, 100, 9, d, RGB565(232, 186, 200)); }
+  mcChin(60, 71, 13);
+  for (int i = -1; i <= 1; i += 2) {                                       // orecchie tonde con il pelo che spunta sotto
+    const float ex = hx + i * (31 + 0.5f * q) + sinf(t * 0.8f - 0.7f) * 0.8f, ey = hy - 12 + q + 1.2f * sinf(t * 1.6f - 0.5f) + 3 * (mp.late - b);
+    BLOB(c, ex - i * 12, ey - 9, ex - i * 2, ey - 16, ex + i * 10, ey - 12, ex + i * 16, ey - 1, ex + i * 17, ey + 8, ex + i * 12, ey + 7, ex + i * 11, ey + 14, ex + i * 6, ey + 11, ex + i * 2, ey + 17, ex - i * 3, ey + 12, ex - i * 12, ey + 10);
+    BLOB(RGB565(248, 196, 212), ex - i * 8, ey - 5, ex, ey - 10, ex + i * 8, ey - 6, ex + i * 10, ey + 2, ex + i * 5, ey + 4, ex + i * 2, ey + 9, ex - i * 8, ey + 6);
   }
-  mcE(hx, hy, 29, 25, c); mcL(hx - 4, hy - 23, hx - 5, hy - 27, 3, c); mcL(hx + 2, hy - 24, hx + 3, hy - 29, 3, c);
-  mcEyes(hx, hy - 2, 15, s, t, 3.2f);
-  mcE(hx, hy + 5, 6, 8.5f, RGB565(62, 68, 90)); mcE(hx - 1.8f, hy + 0.5f, 1.8f, 2.4f, RGB565(150, 158, 182));
-  mcMouth(hx, hy + 15.5f, 4.5f, 2.6f, 0, hy + 19, 3.2f, -1.8f, hy + 18, 2, t);
-  for (int i = -1; i <= 1; i += 2) mcE(hx + i * 21, hy + 8, 3.8f, 2.4f, MC_PINK);
+  SYM(hx, c, 0, hy - 24, 4, hy - 28, 6, hy - 24.5f, 17, hy - 21, 27, hy - 10, 32, hy + 6, 28, hy + 17, 15, hy + 24, 0, hy + 25);
+  mcEyes(hx, hy + 1, 17, s, t, 3.8f);
+  BLOB(n, hx, hy - 6, hx + 5, hy - 3, hx + 6.5f, hy + 6, hx + 5, hy + 12, hx, hy + 14, hx - 5, hy + 12, hx - 6.5f, hy + 6, hx - 5, hy - 3); mcSoft(hx - 2, hy - 1, 1.7f, 2.6f, 0xFFFF, 110);
+  mcMouth(hx, hy + 16.5f, 4.5f, 2.6f, 0, hy + 20, 3.2f, -1.8f, hy + 18.5f, 2, t);
+  for (int i = -1; i <= 1; i += 2) mcE(hx + i * 23, hy + 11, 3.8f, 2.4f, MC_PINK);
 }
-// Guarda a sinistra; il guscio si gonfia, la testa si allunga col respiro e rientra un po' se si preoccupa
 void mcTartaruga(float b, float s, float t) {
-  const uint16_t c = mcMix(RGB565(142, 208, 112), RGB565(150, 176, 126), s), d = mcMix(RGB565(104, 172, 88), RGB565(116, 142, 100), s);
-  const uint16_t g = mcMix(RGB565(70, 150, 120), RGB565(96, 130, 118), s), g2 = mcMix(RGB565(104, 186, 148), RGB565(126, 160, 146), s), r = RGB565(240, 214, 150);
-  const float H = 41 + 11 * b, hx = 29 - 3 * mp.late + 7 * mp.worry + sinf(t * 0.8f), hy = 57 - 5 * mp.late + 5 * mp.worry, st = sinf(t * 1.1f) * 1.2f;
+  const uint16_t c = mcMix(RGB565(150, 214, 118), RGB565(156, 180, 130), s), d = mcMix(RGB565(110, 178, 92), RGB565(120, 146, 104), s);
+  const uint16_t g = mcMix(RGB565(62, 148, 122), RGB565(94, 128, 118), s), g2 = mcMix(RGB565(112, 196, 156), RGB565(132, 166, 150), s), r = RGB565(246, 220, 158);
+  const float H = 42 + 10 * b, hx = 30 - 3 * mp.late + 7 * mp.worry + sinf(t * 0.8f), hy = 54 - 5 * mp.late + 6 * mp.worry, st = sinf(t * 1.1f) * 1.2f, X = 73, B = 92, e = b;
   mcE(64, 109, 42, 4, mcShadow());
-  mcT(100, 90, 101, 99, 113, 97 + sinf(t * 1.4f - 0.6f) * 3, d);                            // codina
-  mcE(54, 100, 9, 8.5f, d); mcE(88, 100, 9, 8.5f, d);
-  mcL(46, 88, hx + 4, hy + 6, 15, c);
-  mcE(70, 92, 34, 9, r);
-  mcClipY = 92;
-  mcE(70, 92, 35 + b, H, g);
-  mcE(70, 92 - H * 0.52f, 11, H * 0.26f, g2);
-  for (int i = -1; i <= 1; i += 2) { mcE(70 + i * 21, 92 - H * 0.38f, 6.5f, H * 0.22f, g2); mcE(70 + i * 11, 93, 7.5f, H * 0.16f, g2); }
-  mcClipY = 1e6f;
-  mcL(37 - b, 92, 103 + b, 92, 6, r);
-  mcE(44 + st, 101, 10, 8, c); mcE(96 - st, 101, 10, 8, c);
-  mcE(hx, hy, 19, 17.5f, c); mcE(hx - 5, hy - 11, 5, 2.4f, mcMix(c, MC_WHITE, 0.45f));
-  mcFace(hx - 2, hy - 2, 7.5f, s, t, RGB565(248, 160, 140));
+  BLOB(d, 100, 88, 108, 91, 117, 98 + sinf(t * 1.4f - 0.6f) * 3, 109, 98, 100, 97);                // codina
+  for (int i = 0; i < 2; i++) BLOB(d, 51 + i * 34, 90, 65 + i * 34, 90, 66 + i * 34, 104, 60 + i * 34, 107, 53 + i * 34, 106);
+  BLOB(c, 58, 78, 60, 94, 44, 96, 32, 84, hx - 6, hy + 8, hx + 12, hy);                             // collo che esce dal guscio
+  BLOB(r, 37 - e, 90, X - 8, 86, 107 + e, 89, 109 + e, 95, 98, 99, X, 100, 48, 99, 37 - e, 96);       // piastrone
+  { const float p[] = {36 - e, 92, 38 - e, 78, 47, B - H * 0.78f, X - 7, B - H, X + 9, B - H * 0.98f, 98, B - H * 0.7f, 107 + e, 76, 110 + e, 91, X, 94}; mcBlob(p, 9, g, true); }
+  const float u = B - H * 0.55f, hh = H * 0.24f;                                                      // scaglie esagonali
+  { const float p[12] = {X - 7, u - hh, X + 7, u - hh, X + 14, u, X + 7, u + hh, X - 7, u + hh, X - 14, u}; mcFill(p, 6, g2); }
+  for (int i = -1; i <= 1; i += 2) {
+    { const float p[10] = {X + i * 18, u - hh * 0.2f, X + i * 23, u - hh * 0.85f, X + i * 29, u + hh * 0.3f, X + i * 31, u + hh * 1.5f, X + i * 12, u + hh * 1.25f}; mcFill(p, 5, g2); }
+  }
+  { const float p[8] = {X - 8, u + hh * 1.35f, X + 8, u + hh * 1.35f, X + 11, 90, X - 11, 90}; mcFill(p, 4, g2); }
+  for (int i = 0; i < 2; i++) { const float x = 47 + i * 49 + (i ? -st : st); BLOB(c, x - 8, 92, x + 7, 91, x + 9, 103, x + 4, 107, x - 8, 107, x - 11, 102); for (int k = 0; k < 2; k++) mcL(x - 7 + k * 4.5f, 104, x - 7 + k * 4.5f, 106.5f, 1, d); }
+  BLOB(c, hx, hy - 20, hx + 13, hy - 16, hx + 20, hy - 2, hx + 16, hy + 12, hx, hy + 18, hx - 16, hy + 13, hx - 21, hy, hx - 14, hy - 15);
+  mcSoft(hx - 6, hy - 13, 5, 2.4f, 0xFFFF, 100);
+  mcFace(hx - 2, hy, 9, s, t, RGB565(248, 160, 140));
 }
 
 uint8_t mascot = 0;                                // posizione 0..MASCOT_N-1 (in NVS e all'app va MASCOT_ID[mascot])
 
 // Disegna la mascotte nel buffer: centro (cx, cy) in pixel, sc = pixel per unita' della griglia
 void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float b, float s, float t) {
+  mcG0 = 10; mcG1 = 105; mcSh = mcLock = false; mcAl = 255;
   mc = {buf, w, h, sc, cx - 60 * sc, cy - 60 * sc};
   mcClipY = 1e6f;
   mcPoseTo(constrain(b, 0.0f, 1.0f), constrain(s, 0.0f, 1.0f), t);

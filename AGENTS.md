@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.6
+# AGENTS.md — CalmDevice firmware v5.7
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -118,6 +118,8 @@ Sostituisce l'orb. 12 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fi
   - oscillazioni a velocita' variabile: `sinf(t * v + mp.sp * k)`, mai `sinf(t * (v + s * k))` (con `t` grande salta quando cambia `s`); `v` multiplo di 0.01 e `k` intero, cosi' la ripartenza di `t` (`MC_LOOP`) non si nota;
   - parti leggere (code, pinne, foglie, orlo): `mp.late` al posto di `b` e una fase in ritardo.
   - Fotogrammi: `MASC_MS` 25 ms per i riquadri, `MASC_BIG_MS` 33 ms per il canvas intero, 80 ms a schermo attenuato. Test: `host_test/harness9.cpp` (quanto cambia l'immagine tra due fotogrammi).
+- **Sagome (v5.7)**: corpi e teste sono curve chiuse, non ovali sovrapposti. `BLOB(colore, x, y, ...)` passa per i punti; `SYM(cx, colore, distanza, y, ...)` prende solo la meta' destra, dall'alto in basso, con primo e ultimo punto sull'asse; `mcLimb` arti, `mcLeaf` foglie, `mcFill` poligoni qualsiasi (massimo 140 punti).
+  - La luce viene dall'alto: il colore passato e' quello medio, `mcTone` lo schiarisce o scurisce secondo l'altezza nella fascia `mcG0..mcG1`. Inchiostro e bianco puro restano piatti (`mcFlat`).
 - Le versioni piccole (`mascotBox`) riusano il buffer del canvas: non disegnare altro nel canvas tra `mascotBox` e il suo push.
 - Dove appare: accensione (`bootAnimation`, al posto del vecchio delay), menu, attesa del battito, esercizi (respiro, passi, conteggio), riepilogo. NON durante l'aggiornamento firmware.
 - `sessionMood` non supera 0.6: negli esercizi la mascotte non ha mai la faccia spaventata. Non cambiarlo senza motivo.
@@ -142,9 +144,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.7") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.8") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.7` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.8` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)

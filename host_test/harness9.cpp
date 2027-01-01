@@ -44,7 +44,9 @@ static void begin(uint8_t id) { startSession(id, false, 0); run(READY_MS); }
 constexpr int Q = 120;
 static uint16_t A[Q * Q], B0[Q * Q];
 static int lum(uint16_t c) { return ((c >> 11) * 2 + ((c >> 5) & 63) * 2 + (c & 31)) ; }
-static int diff() { long s = 0; for (int i = 0; i < Q * Q; i++) s += abs(lum(A[i]) - lum(B0[i])); return (int)(s / 100); }
+// Un gradino per canale (il minimo che lo schermo sa mostrare) non conta: e' una sfumatura di colore, non uno scatto
+static bool step1(uint16_t a, uint16_t b) { return abs((a >> 11) - (b >> 11)) <= 1 && abs(((a >> 5) & 63) - ((b >> 5) & 63)) <= 2 && abs((a & 31) - (b & 31)) <= 1; }
+static int diff() { long s = 0; for (int i = 0; i < Q * Q; i++) if (!step1(A[i], B0[i])) s += abs(lum(A[i]) - lum(B0[i])); return (int)(s / 100); }
 static int worst; static FILE *raw = nullptr; static bool first;
 static void frame(float b, float s, float t) {
   for (auto &p : A) p = COL_BG;
