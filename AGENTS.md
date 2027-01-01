@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.7
+# AGENTS.md — CalmDevice firmware v5.8
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -94,7 +94,7 @@ Servizio CalmDevice `7a1c0001-5b2e-4f6a-9c3d-2e8f1a4b6c01`:
 - Comando `...0003` (write): `0x01 <id>` avvia tecnica (ritmo standard) · `0x02` stop · **`0x03 <m>` avvia l'esercizio adattivo (1 = panico, 2 = ansia)** · `0x10` modalita' aggiornamento (solo dal menu principale)
 - Comando `0x20`: azzera la cronologia "make it yours".
 - Eventi `...0004` (notify, v4.1): `0x01` fine sessione = `[01, tecnica, contesto(0 manuale/1 panico/2 ansia), motivo|0x80 se emergenza, durata u16 LE, bpm iniziale, bpm finale, spo2 media, eta' u16 LE (secondi da quando e' finita)]` (11 byte; le sessioni concluse senza telefono sono messe in coda in RAM, max 8, e inviate 3 s dopo la connessione) · `0x02` emergenza (ripetuta ogni secondo finche' e' consegnata) · `0x04 [bpm, spo2]` misura live a 1 Hz.
-- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, codice mascotte]`. La luminosita' e' l'indice piu' vicino in `BL_LEVELS`; se l'app riscrive lo stesso indice, il valore fine scelto sul dispositivo resta. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il tema scritto durante una sessione si applica al ritorno al menu.
+- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, codice mascotte, stile 0 liscio/1 pixel]`. La luminosita' e' l'indice piu' vicino in `BL_LEVELS`; se l'app riscrive lo stesso indice, il valore fine scelto sul dispositivo resta. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il quinto (stile) c'e' dalla v5.8: con meno di 5 byte lo stile resta invariato. Il tema scritto durante una sessione si applica al ritorno al menu.
 - **Emergenza (v4.1)**: nell'esercizio "attacco di panico" (adattivo, contesto 0) 4 pressioni brevi del pulsante entro 4 s inviano l'evento `0x02`, suonano il buzzer e mostrano "EMERGENZA inviata"; se il telefono non c'e' si apre `SCR_HELP` e si riprova ogni secondo. La posizione, l'SMS e la chiamata sono fatti dall'app, non dal firmware.
 L'app Android (`com.calmami`) resta compatibile: nessun comando e' stato rimosso; EVENT e CONFIG sono opzionali per le app piu' vecchie.
 
@@ -120,6 +120,10 @@ Sostituisce l'orb. 12 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fi
   - Fotogrammi: `MASC_MS` 25 ms per i riquadri, `MASC_BIG_MS` 33 ms per il canvas intero, 80 ms a schermo attenuato. Test: `host_test/harness9.cpp` (quanto cambia l'immagine tra due fotogrammi).
 - **Sagome (v5.7)**: corpi e teste sono curve chiuse, non ovali sovrapposti. `BLOB(colore, x, y, ...)` passa per i punti; `SYM(cx, colore, distanza, y, ...)` prende solo la meta' destra, dall'alto in basso, con primo e ultimo punto sull'asse; `mcLimb` arti, `mcLeaf` foglie, `mcFill` poligoni qualsiasi (massimo 140 punti).
   - La luce viene dall'alto: il colore passato e' quello medio, `mcTone` lo schiarisce o scurisce secondo l'altezza nella fascia `mcG0..mcG1`. Inchiostro e bianco puro restano piatti (`mcFlat`).
+- **Stile pixel (v5.8)**: `mcPix` (NVS `pix`, opzione `SE_STYLE`). Le stesse funzioni disegnano su 40x40 (`pxBuf`) senza sfumature, con tre-quattro toni e contorno (`mcOutline`), poi `mascotDraw` ingrandisce di un numero intero. 10 disegni al secondo (`PX_EVERY`), voluti.
+  - Occhi, bocca, guance e sopracciglia sono fatti a mano (`if (mcPix)` in `mcEye`, `mcMouth`, `mcFace`). Tra occhi e bocca ci vuole almeno un quadretto libero: lo misura `host_test/harness10.cpp`.
+  - Cio' che non deve avere il contorno (baffi, scintille, bolle) si disegna dopo `mcOutline()`.
+  - Una mascotte nuova va guardata in tutti e due gli stili.
 - Le versioni piccole (`mascotBox`) riusano il buffer del canvas: non disegnare altro nel canvas tra `mascotBox` e il suo push.
 - Dove appare: accensione (`bootAnimation`, al posto del vecchio delay), menu, attesa del battito, esercizi (respiro, passi, conteggio), riepilogo. NON durante l'aggiornamento firmware.
 - `sessionMood` non supera 0.6: negli esercizi la mascotte non ha mai la faccia spaventata. Non cambiarlo senza motivo.
@@ -144,9 +148,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.8") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.9") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.8` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.9` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)

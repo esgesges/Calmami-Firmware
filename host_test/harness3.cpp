@@ -77,9 +77,9 @@ int main() {
   setMascot(MASCOT_N - 1); enterSettings(); press(); press(); press(); snap("t_settings"); hold(); CHK(screen == SCR_MASCOT);
   press(); CHK(mascot == 0); press(); CHK(mascot == 1); run(300); snap("t_pick");
   hold(); CHK(screen == SCR_SETTINGS && seSel == 3 && prefs.getUChar("masc", 99) == MASCOT_ID[1]);
-  CHK(configChar->last.size() == 4 && configChar->last[3] == MASCOT_ID[1]);
+  CHK(configChar->last.size() == 5 && configChar->last[3] == MASCOT_ID[1]);
   // le altre voci sono ancora al posto giusto
-  for (int k = 0; k < 5; k++) press(); CHK(seSel == SE_RESET); hist.t[0][3].uses = 5; hold(); CHK(seConfirm == SE_RESET && hist.t[0][3].uses == 5); hold(); CHK(hist.t[0][3].uses == 0);
+  for (int k = 0; k < 6; k++) press(); CHK(seSel == SE_RESET); hist.t[0][3].uses = 5; hold(); CHK(seConfirm == SE_RESET && hist.t[0][3].uses == 5); hold(); CHK(hist.t[0][3].uses == 0);
   press(); press(); press(); hold(); CHK(screen == SCR_MAIN);
   // dall'app: 4 byte cambia, assente (0xFF) o fuori intervallo no
   pendingCfgVal[0] = 4; pendingCfgVal[1] = 2; pendingCfgVal[2] = 1; pendingCfgVal[3] = 4; pendingCfg = true; run(5);

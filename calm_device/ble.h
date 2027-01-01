@@ -11,7 +11,7 @@
 //                         durata s (u16 LE), bpm iniziale, bpm finale, spo2 media, eta' s (u16 LE, 0 = appena finita)]
 //   0x02 emergenza     : [02]   (4 pressioni in modalita' panico)
 //   0x04 misura live   : [04, bpm, spo2]   (1 al secondo; 0 = nessuna misura)
-// Impostazioni (read/write/notify su CONFIG_UUID): [luminosita' idx 0-4, volume idx 0-3, tema 0 chiaro/1 scuro, codice mascotte (MASCOT_ID in mascot.h)]
+// Impostazioni (read/write/notify su CONFIG_UUID): [luminosita' idx 0-4, volume idx 0-3, tema 0 chiaro/1 scuro, codice mascotte (MASCOT_ID in mascot.h), stile 0 liscio/1 pixel (v5.8)]
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -29,7 +29,7 @@ volatile bool    bleConnected = false;
 volatile int16_t pendingCmd   = -1;
 volatile uint8_t pendingParam = 0;
 volatile bool    pendingCfg = false;               // la app ha scritto le impostazioni
-volatile uint8_t pendingCfgVal[4] = {0, 0, 0, 0xFF};
+volatile uint8_t pendingCfgVal[5] = {0, 0, 0, 0xFF, 0xFF};
 volatile uint32_t bleConnectedAt = 0;              // millis() dell'ultima connessione (0 = scollegato)
 
 bool bleStarted = false;
@@ -46,6 +46,7 @@ class ConfigCb : public BLECharacteristicCallbacks {
       const uint8_t *d = c->getData();
       for (int i = 0; i < 3; i++) pendingCfgVal[i] = d[i];
       pendingCfgVal[3] = c->getLength() >= 4 ? d[3] : 0xFF;       // app senza mascotte: resta quella attuale
+      pendingCfgVal[4] = c->getLength() >= 5 ? d[4] : 0xFF;       // app senza stile: idem
       pendingCfg = true;
     }
   }
@@ -86,10 +87,10 @@ void bleNotifyLive(uint8_t bpm, uint8_t spo2) {
   const uint8_t p[3] = {0x04, bpm, spo2};
   bleSendEvent(p, 3);
 }
-void bleSetConfig(uint8_t bl, uint8_t vol, uint8_t dark, uint8_t masc) {
+void bleSetConfig(uint8_t bl, uint8_t vol, uint8_t dark, uint8_t masc, uint8_t style) {
   if (!bleStarted || !configChar) return;
-  uint8_t v[4] = {bl, vol, dark, masc};
-  configChar->setValue(v, 4);
+  uint8_t v[5] = {bl, vol, dark, masc, style};
+  configChar->setValue(v, 5);
   if (bleConnected) configChar->notify();
 }
 

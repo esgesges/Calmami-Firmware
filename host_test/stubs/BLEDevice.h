@@ -7,7 +7,7 @@ struct BLECharacteristic {
   enum { PROPERTY_NOTIFY = 1, PROPERTY_READ = 2, PROPERTY_WRITE = 4, PROPERTY_WRITE_NR = 8 };
   std::vector<uint8_t> last; std::vector<std::vector<uint8_t>> log; int notifies = 0;
   void setValue(uint8_t* p, size_t n) { last.assign(p, p + n); } void notify() { notifies++; if (log.size() < 5000) log.push_back(last); } void addDescriptor(BLE2902*) {}
-  size_t getLength() { return 0; } uint8_t* getData() { return nullptr; }
+  size_t getLength() { return last.size(); } uint8_t* getData() { return last.data(); }
   void setCallbacks(struct BLECharacteristicCallbacks*) {}
 };
 struct BLECharacteristicCallbacks { virtual void onWrite(BLECharacteristic*) {} virtual ~BLECharacteristicCallbacks() {} };

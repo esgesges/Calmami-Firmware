@@ -22,7 +22,7 @@
 #include "history.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "5.7"
+#define FW_VERSION "5.8"
 #endif
 
 // ======================= Configurazione =======================
@@ -406,6 +406,7 @@ void loadSettings() {
   buzVol = prefs.getUChar("vol", 2); if (buzVol >= BUZ_N) buzVol = 2;
   setTheme(prefs.getBool("dark", true));
   mascot = mascotFromId(prefs.getUChar("masc", MASCOT_ID[0])); if (mascot >= MASCOT_N) mascot = 0;   // tolta: la prima
+  mcPix = prefs.getBool("pix", false);
   restBpm = prefs.getUChar("rest", 0); if (restBpm < 35 || restBpm > 130) restBpm = 0;
   autoPanic = prefs.getBool("auto", true);
   setupDone = prefs.getBool("setup", false);
@@ -424,12 +425,12 @@ void loadSettings() {
   rng = AdRng(esp_random() | 1);
 }
 void saveHistory() { prefs.putBytes("ad", &hist, sizeof hist); }
-void publishConfig() { bleSetConfig(blNearest(), buzVol, darkMode ? 1 : 0, MASCOT_ID[mascot]); }
+void publishConfig() { bleSetConfig(blNearest(), buzVol, darkMode ? 1 : 0, MASCOT_ID[mascot], mcPix); }
 
 // ======================= Stato schermate =======================
 Screen screen = SCR_MAIN;
 void enterMain(); void enterStress(); void enterPulse(); void enterSettings(); void enterSummary();
-void enterUpdate(); void enterMascot(); void enterBright(); void startMode(uint8_t m); void startSession(uint8_t id, bool adapt, uint8_t ctx);
+void enterUpdate(); void enterMascot(); void enterStyle(); void enterBright(); void startMode(uint8_t m); void startSession(uint8_t id, bool adapt, uint8_t ctx);
 void endSession(bool completed);
 enum SetupStep : uint8_t { SU_HELLO, SU_PRESS, SU_HOLD, SU_MASC, SU_THEME, SU_BRIGHT, SU_SOUND, SU_MODE0, SU_YOURS = SU_MODE0 + 4, SU_REST, SU_AUTO, SU_HELP, SU_DONE, SU_N };
 void enterWait(); void enterHelp(); void enterHistory(); void enterRest(bool fromSetup); void enterSetup(uint8_t step); void enterBreath();
@@ -798,7 +799,7 @@ void pulseTick(BtnEvent b) {
 }
 
 // ======================= Impostazioni =======================
-enum SeRow : uint8_t { SE_BL, SE_VOL, SE_THEME, SE_MASC, SE_REST, SE_AUTO, SE_REM, SE_UPD, SE_RESET, SE_CLEAR, SE_GUIDE, SE_BACK, SE_N };
+enum SeRow : uint8_t { SE_BL, SE_VOL, SE_THEME, SE_MASC, SE_STYLE, SE_REST, SE_AUTO, SE_REM, SE_UPD, SE_RESET, SE_CLEAR, SE_GUIDE, SE_BACK, SE_N };
 constexpr int SE_VIS = 7, SE_Y0 = 36, SE_STEP = 37;
 int seSel = 0, seTop = 0, seConfirm = -1;                 // seConfirm = riga che aspetta la seconda pressione lunga
 const char *VOL_NAME[BUZ_N] = {"Spento", "Basso", "Medio", "Alto"};
@@ -813,6 +814,7 @@ void settingsRow(Adafruit_GFX &g, int i, int y, float k) {
     case SE_VOL:   label = "Suoni"; snprintf(v, sizeof v, "%s", VOL_NAME[buzVol]); break;
     case SE_THEME: label = "Tema"; snprintf(v, sizeof v, "%s", darkMode ? "Scuro" : "Chiaro"); break;
     case SE_MASC:  label = "Mascotte"; snprintf(v, sizeof v, "%s", MASCOT_NAME[mascot]); break;
+    case SE_STYLE: label = "Stile mascotte"; strcpy(v, mcPix ? "Pixel" : "Liscio"); break;
     case SE_REST:  label = "Battito a riposo"; if (restBpm) snprintf(v, sizeof v, "%d", restBpm); else strcpy(v, "--"); break;
     case SE_AUTO:  label = "Panico all'avvio"; strcpy(v, autoPanic ? "Si'" : "No"); break;
     case SE_REM:   label = "Promemoria"; if (remIdx) snprintf(v, sizeof v, "ogni %d h", remIdx); else strcpy(v, "No"); break;
@@ -857,6 +859,7 @@ void settingsInput(BtnEvent b) {
       case SE_THEME: setTheme(!darkMode); prefs.putBool("dark", darkMode); buzzSelect(); publishConfig();
               enterSettings(); seSelect(SE_THEME); return;
       case SE_MASC: buzzSelect(); enterMascot(); return;
+      case SE_STYLE: buzzSelect(); enterStyle(); return;
       case SE_REST: buzzSelect(); enterRest(false); return;
       case SE_AUTO: autoPanic = !autoPanic; prefs.putBool("auto", autoPanic); buzzSelect(); break;
       case SE_REM: remIdx = (remIdx + 1) % REM_N; prefs.putUChar("rem", remIdx); buzzSelect(); break;
@@ -916,29 +919,33 @@ void brightTick(BtnEvent b) {
   }
 }
 
-// ======================= Scelta della mascotte =======================
+// ======================= Scelta della mascotte e del suo stile =======================
+bool mascStyle = false;                            // stessa schermata: false = quale mascotte, true = liscio o pixel
 void drawMascotName() {
-  txt(MASCOT_NAME[mascot], 120, 48, AL_C, F_MDB, 1, COL_TEXT, 240, 32);
+  txt(mascStyle ? (mcPix ? "Pixel" : "Liscio") : MASCOT_NAME[mascot], 120, 48, AL_C, F_MDB, 1, COL_TEXT, 240, 32);
   tft.fillRect(0, 262, 240, 30, COL_BG);
   tft.fillRoundRect(8, 262, 224, 28, 14, COL_CARD);
-  char b[32]; snprintf(b, sizeof b, "Ciao, sono %s!", MASCOT_NAME[mascot]);
+  char b[32]; if (mascStyle) strcpy(b, mcPix ? "Eccomi a quadretti!" : "Eccomi, tutto curve!"); else snprintf(b, sizeof b, "Ciao, sono %s!", MASCOT_NAME[mascot]);
   txt(b, 120, 276, AL_C, F_SM, 1, COL_TEXT, 0, 0);
   startTalk(b);
 }
-void enterMascot() {
+void mascotScreen() {
   screen = SCR_MASCOT; cvY = 60;
   wipe();
-  txt("Mascotte", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
+  txt(mascStyle ? "Stile" : "Mascotte", 14, 15, AL_L, F_SM, 1, COL_ACCENT, 0, 0);
   txt("Premi: cambia  Tieni: OK", 120, 308, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawMascotName();
 }
+void enterMascot() { mascStyle = false; mascotScreen(); }
+void enterStyle() { mascStyle = true; mascotScreen(); }
+void setStyle(bool pix) { mcPix = pix; prefs.putBool("pix", pix); }
 void setMascot(uint8_t m) { mascot = m % MASCOT_N; prefs.putUChar("masc", MASCOT_ID[mascot]); }
 void mascotTick(BtnEvent b) {
-  if (b == BTN_LONG) { buzzSelect(); publishConfig(); enterSettings(); seSelect(SE_MASC); return; }
-  if (b == BTN_SHORT) { buzzClick(); setMascot(mascot + 1); drawMascotName(); popAt = millis(); }
+  if (b == BTN_LONG) { buzzSelect(); publishConfig(); enterSettings(); seSelect(mascStyle ? SE_STYLE : SE_MASC); return; }
+  if (b == BTN_SHORT) { buzzClick(); if (mascStyle) setStyle(!mcPix); else setMascot(mascot + 1); drawMascotName(); popAt = millis(); }
   if (canvasOk() && mascotDue(MASC_BIG_MS)) {
     static float ring = 0;
-    ring += ((mascot + 1) / (float)MASCOT_N - ring) * 0.25f;
+    ring += ((mascStyle ? (mcPix + 1) / 2.0f : (mascot + 1) / (float)MASCOT_N) - ring) * 0.25f;
     renderRing(ring, COL_ACCENT);
     const float u = constrain((millis() - popAt) / 450.0f, 0.0f, 1.0f), k = (1 - u) * (1 - u) * cosf(u * 5);
     mascotOnCanvas(100, 1.35f * (1.0f - 0.25f * k), idleBreath(), 0.45f);        // il nuovo personaggio cresce
@@ -1728,10 +1735,10 @@ void handleCommands() {
     case 0x20: hist = AdHistory(); saveHistory(); buzzEnd(); break;       // azzera "make it yours"
   }
 }
-// Impostazioni scritte dall'app: [luminosita' 0-4, volume 0-3, tema 0/1, codice mascotte MASCOT_ID (assente = invariata)]
+// Impostazioni scritte dall'app: [luminosita' 0-4, volume 0-3, tema 0/1, codice mascotte MASCOT_ID, stile 0/1 (assenti = invariati)]
 void handleConfig() {
   if (!pendingCfg) return;
-  uint8_t bl = pendingCfgVal[0], vol = pendingCfgVal[1], dk = pendingCfgVal[2], ms = pendingCfgVal[3];
+  uint8_t bl = pendingCfgVal[0], vol = pendingCfgVal[1], dk = pendingCfgVal[2], ms = pendingCfgVal[3], st = pendingCfgVal[4];
   pendingCfg = false;
   if (bl >= BL_N || vol >= BUZ_N || dk > 1) return;
   if (bl != blNearest()) { blPct = BL_LEVELS[bl]; saveBrightness(); }      // stesso livello: resta il valore fine scelto sul dispositivo
@@ -1745,16 +1752,20 @@ void handleConfig() {
     else if (screen == SCR_SETTINGS) drawSettingsRow(SE_MASC);
     else if (screen == SCR_MASCOT) drawMascotName();
   }
+  if (st <= 1 && (st == 1) != mcPix) {
+    setStyle(st == 1); popAt = millis();
+    if (screen == SCR_SETTINGS) drawSettingsRow(SE_STYLE); else if (screen == SCR_MASCOT && mascStyle) drawMascotName();
+  }
   if ((dk == 1) != darkMode) {
     if (screen == SCR_MAIN || screen == SCR_SETTINGS || screen == SCR_PULSE || screen == SCR_STRESS || screen == SCR_MASCOT || screen == SCR_BRIGHT || screen == SCR_UPDATE || screen == SCR_HISTORY || screen == SCR_SETUP) {
       setTheme(dk == 1);
-      if (screen == SCR_SETTINGS) enterSettings(); else if (screen == SCR_MASCOT) enterMascot(); else if (screen == SCR_BRIGHT) enterBright(); else if (screen == SCR_UPDATE) enterUpdate(); else if (screen == SCR_HISTORY) enterHistory(); else if (screen == SCR_SETUP) setupDraw(true); else if (screen == SCR_PULSE) enterPulse();
+      if (screen == SCR_SETTINGS) enterSettings(); else if (screen == SCR_MASCOT) mascotScreen(); else if (screen == SCR_BRIGHT) enterBright(); else if (screen == SCR_UPDATE) enterUpdate(); else if (screen == SCR_HISTORY) enterHistory(); else if (screen == SCR_SETUP) setupDraw(true); else if (screen == SCR_PULSE) enterPulse();
       else if (screen == SCR_STRESS) enterStress(); else enterMain();
     } else { themePending = true; themeWant = (dk == 1); }       // si applica al ritorno al menu
   }
   // Conferma all'app i valori applicati. Una mascotte tolta si conferma com'e': l'app fino alla 1.0 la riscriverebbe all'infinito.
   const bool gone = ms == 0 || ms == 1 || ms == 3;
-  bleSetConfig(blNearest(), buzVol, dk, gone ? ms : MASCOT_ID[mascot]);
+  bleSetConfig(blNearest(), buzVol, dk, gone ? ms : MASCOT_ID[mascot], mcPix);
   buzzClick();
 }
 

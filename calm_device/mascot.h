@@ -24,6 +24,20 @@ struct McTarget { uint16_t *buf; int w, h; float sc, ox, oy; };
 McTarget mc = {nullptr, 0, 0, 1, 0, 0};
 float mcClipY = 1e6f;                              // taglia tutto cio' che sta sotto (coordinate griglia)
 
+// ---- Stile pixel: si disegna su 40x40 senza sfumature, poi si ingrandisce di un numero intero
+bool mcPix = false, pxDone = false; uint16_t pxLid = RGB565(20, 26, 44);   // pxLid = colore degli occhi chiusi
+constexpr int PX = 40; const uint16_t PX_KEY = 0x0821; uint16_t pxBuf[PX * PX]; uint8_t pxTag = 0; bool pxSmall = false;   // pxSmall = faccia piccola, occhi sempre 2x3
+#ifdef PXTEST
+uint8_t pxMask[PX * PX];
+#endif
+inline void pxSet(int x, int y, uint16_t c) { if (x >= 0 && y >= 0 && x < PX && y < PX) { mc.buf[y * PX + x] = c;
+#ifdef PXTEST
+  if (pxTag) pxMask[y * PX + x] = pxTag;
+#endif
+} }
+inline void pxRect(int x, int y, int w, int h, uint16_t c) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) pxSet(x + i, y + j, c); }
+inline void pxBlush(int x, int y, uint16_t c) { for (int i = 0; i < 2; i++) if (x + i > 0 && x + i < PX - 1 && y >= 0 && y < PX && mc.buf[y * PX + x + i] != PX_KEY && mc.buf[y * PX + x + i - 1] != PX_KEY && mc.buf[y * PX + x + i + 1] != PX_KEY) pxSet(x + i, y, c); }
+inline int pxR(float v) { return (int)floorf(v + 0.5f); }
 inline float mcX(float x) { return mc.ox + x * mc.sc; }
 inline float mcY(float y) { return mc.oy + y * mc.sc; }
 
@@ -38,6 +52,7 @@ uint16_t mcTone(uint16_t c, float v) {            // v -1 = in luce, +1 = in omb
 uint16_t mcC2 = 0;                                 // secondo colore della riga: a scacchiera col primo, toglie le strisce
 uint16_t mcShade(uint16_t c, int py) {
   float v = ((py - mc.oy) / mc.sc - mcG0) / (mcG1 - mcG0); v = constrain(v, 0.0f, 1.0f) * 2 - 1;
+  if (mcPix) return mcC2 = v < -0.5f ? mcTone(c, -0.8f) : v > 0.9f ? mcTone(c, 0.85f) : v > 0.62f ? mcTone(c, 0.42f) : c;
   v = v * fabsf(v) * 0.5f + v * 0.5f; mcC2 = mcTone(c, constrain(v + 0.11f, -1.0f, 1.0f)); return mcTone(c, constrain(v - 0.11f, -1.0f, 1.0f));
 }
 // Una riga: 4 sotto-righe, ognuna con un intervallo [a,b) (vuoto se b <= a)
@@ -67,6 +82,7 @@ void mcRow(int py, const float *a, const float *b, uint16_t c) {
       float l = a[k] > x ? a[k] : x, r = b[k] < x + 1 ? b[k] : x + 1;
       if (r > l) cov += r - l;
     }
+    if (mcPix) { if (cov >= 2) row[x] = mcAl == 255 ? c : blend565(c, row[x], mcAl); continue; }
     if (cov > 0.02f) row[x] = blend565(c, row[x], (uint8_t)(cov * 0.25f * mcAl));
   }
 }
@@ -79,8 +95,10 @@ inline void mcRange(float y0, float y1, int &p0, int &p1) {
 inline uint16_t mcShadow() { return darkMode ? RGB565(28, 42, 58) : RGB565(196, 205, 222); }
 inline bool mcFlat(uint16_t c) { return c == RGB565(20, 26, 44) || c == RGB565(255, 255, 255) || c == COL_BG || c == RGB565(125, 211, 252); }
 void mcE0(float x, float y, float rx, float ry, uint16_t c);
-void mcSoft(float x, float y, float rx, float ry, uint16_t c, uint8_t al) { const bool o = mcSh; mcSh = false; mcAl = al; mcE0(x, y, rx, ry, c); mcAl = 255; mcSh = o; }
+void mcSoft(float x, float y, float rx, float ry, uint16_t c, uint8_t al) { if (mcPix) { if (al < 32) return; al = al < 40 ? 95 : al < 80 ? 80 : al; } const bool o = mcSh; mcSh = false; mcAl = al; mcE0(x, y, rx, ry, c); mcAl = 255; mcSh = o; }
 void mcE(float x, float y, float rx, float ry, uint16_t c) {
+  if (mcPix && c == mcShadow()) { mcSh = false; mcE0(x, y, rx, ry < 4 ? 4 : ry, c); return; }
+  if (mcPix && c == RGB565(249, 168, 192) && rx < 6) { if (rx > 1.5f) pxBlush(pxR(mcX(x) - 1), pxR(mcY(y) - 0.5f), c); return; }
   if (c == mcShadow()) { for (int i = 0; i < 2; i++) mcSoft(x, y, rx * (1.1f - 0.22f * i), ry * (1.2f - 0.35f * i), c, 140); return; }
   if (c == RGB565(249, 168, 192) && rx < 6) { mcSoft(x, y, rx * 1.35f, ry * 1.35f, c, 90); mcSoft(x, y, rx * 0.95f, ry * 0.95f, c, 190); return; }
   const bool flat = mcFlat(c);
@@ -151,6 +169,12 @@ void mcR(float x, float y, float w, float h, float r, uint16_t c) {
 }
 // Segmento spesso con estremita' tonde
 void mcL(float x0, float y0, float x1, float y1, float w, uint16_t c) {
+  if (mcPix && w * mc.sc < 1.3f) {                 // tratto sottile: un pixel esatto
+    if (w < 1) return;
+    const float a = mcX(x0), b = mcY(y0), d = mcX(x1) - a, e = mcY(y1) - b; const int n = (int)ceilf(max(fabsf(d), fabsf(e)));
+    for (int i = 0; i <= n; i++) { const float u = n ? i / (float)n : 0; pxSet((int)floorf(a + d * u), (int)floorf(b + e * u), c); }
+    return;
+  }
   const float r = w * 0.5f, dx = x1 - x0, dy = y1 - y0, L = sqrtf(dx * dx + dy * dy);
   if (L > 0.01f) {
     const float nx = -dy / L * r, ny = dx / L * r;
@@ -220,6 +244,14 @@ void mcCurve(float x, float y, float hw, float d, float d2, float w, uint16_t c)
 // Un occhio: aperto -> si schiaccia fino a una linea -> la linea si incurva. Ritorna l'apertura (serve ai riflessi).
 float mcEye(float x, float y, float rx, float ry, float R, float w, float t) {
   const float o = (1 - mp.calm) * (1 - mcBlink(t)), hw = 0.95f * R, q = 0.3f;
+  if (mcPix) { pxTag = 1;                          // occhio a mano: 2x3 o 3x3 con un riflesso; chiuso = archetto
+    const int W = rx < 4.35f || pxSmall ? 2 : rx < 6.5f ? 3 : 4, H = W == 4 ? 4 : W + 1; const int X = pxR(mcX(x) - W * 0.5f), Y = pxR(mcY(y) - H * 0.5f);
+    if (o > q) {
+      const int h = constrain(pxR(H * (o - q) / (1 - q)), 1, H), y0 = Y + (H - h + 1) / 2; pxRect(X, y0, W, h, MC_INK);
+      if (h == H) { pxSet(X, Y, MC_WHITE); if (W > 2) pxRect(X + 1, Y + H - 1, W - 2, 1, RGB565(108, 126, 206)); }
+    } else { const int A = W < 3 ? X - 1 : X - (W & 1 ? 1 : 0), L = W < 3 ? 4 : W + (W & 1 ? 2 : 0), y0 = Y + H / 2; pxSet(A, y0, pxLid); pxSet(A + L - 1, y0, pxLid); pxRect(A + 1, y0 + 1, L - 2, 1, pxLid); }
+    pxTag = 0; return 0;
+  }
   if (o > q) {
     const float k = (o - q) / (1 - q);
     mcE(x, y + 1.5f * (1 - k), mcLerp(hw + w * 0.5f, rx, mcEase(k * 2)), mcLerp(w * 0.5f, ry, k), MC_INK);
@@ -237,12 +269,32 @@ void mcEyes(float x, float y, float d, float s, float t, float r0 = 3.0f) {
 // Bocca: da serena (0) a preoccupata (1); parlando si chiude in un ovale che si apre a sillabe, centrato su yt
 void mcMouth(float x, float y0, float hw0, float d0, float d2, float y1, float hw1, float d1, float yt, float w, float t) {
   const float k = mp.worry, e = mp.talk;
+  if (mcPix) {                                     // bocca a mano, simmetrica attorno al centro
+    const int X = pxR(mcX(x)); pxTag = 2;
+    if (e > 0.5f) { const int h = 1 + pxR(1.6f * mcSyl(t)); pxRect(X - 1, pxR(mcY(yt) - 0.5f), 2, h, MC_INK); pxTag = 0; return; }
+    const bool w2 = k > 0.5f; const float hw = w2 ? hw1 : hw0, d = w2 ? d1 : d0; const int Y = pxR(mcY(w2 ? y1 : y0) - 0.5f);
+    const int n = !w2 && d2 > 0 ? 2 : max(2, pxR(hw * mc.sc)), D = max(1, pxR(fabsf(d) * mc.sc)); int last = 0;
+    for (int o = n - 1; o >= 0; o--) {
+      const float u = (o + 0.5f) / n; int q = n == 2 ? (o == 0) : pxR(D * (1 - u * u)); if (d < 0) q = -q;
+      int a = o == n - 1 ? q : last, b = q; if (a < b) a++; else if (a > b) a--; if (a > b) { const int z = a; a = b; b = z; }
+      for (int z = a; z <= b; z++) { pxSet(X + o, Y + z, MC_INK); pxSet(X - 1 - o, Y + z, MC_INK); } last = q;
+    }
+    pxTag = 0; return;
+  }
   if (e < 0.97f) mcCurve(x, mcLerp(mcLerp(y0, y1, k), yt, e), mcLerp(mcLerp(hw0, hw1, k), 2.1f, e), mcLerp(d0, d1, k) * (1 - e), d2 * (1 - k) * (1 - e), w, MC_INK);
   if (e > 0.03f) mcE(x, yt, 3.2f * mcEase(e * 1.5f), e * (1.2f + 2.6f * mcSyl(t)), MC_INK);
 }
 void mcFace(float x, float y, float d, float s, float t, uint16_t cheek) {
   const float k = mp.worry, c = 1 - k;
+  if (mcPix) { if (d < 11) d = 11; y -= 3; pxSmall = true; }       // occhi e bocca non si devono toccare: un quadretto piu' su gli occhi, uno piu' giu' la bocca
   mcEyes(x, y, d, s, t);
+  pxSmall = false;
+  if (mcPix) {
+    if (k > 0.5f) for (int i = -1; i <= 1; i += 2) { const int a = pxR(mcX(x + i * d) - 0.5f), yb = pxR(mcY(y) - 1.5f) - 3, in = i < 0 ? a + 1 : a - 1; pxSet(in, yb, MC_INK); pxSet(a, yb + (i != 0), MC_INK); }
+    mcMouth(x, y + 12, 4, 2.5f, 0, y + 15, 3.6f, -2.2f, y + 13, 2.2f, t);
+    if (c > 0.5f) for (int i = -1; i <= 1; i += 2) pxBlush(pxR(mcX(x + i * (d + 6)) - 1), pxR(mcY(y + 9) - 0.5f), cheek);
+    return;
+  }
   if (k > 0.05f) for (int i = -1; i <= 1; i += 2) mcL(x + i * (d + 0.5f + 3.5f * k), y - 7.5f + 1.5f * k, x + i * (d + 0.5f - 3.5f * k), y - 7.5f - 1.5f * k, 2 * k, MC_INK);
   mcMouth(x, y + 7, 4, 2.5f, 0, y + 10.2f, 3.6f, -2.2f, y + 8, 2.2f, t);
   if (c > 0.05f) for (int i = -1; i <= 1; i += 2) { mcSoft(x + i * (d + 6), y + 6, 4.7f * c, 3 * c, cheek, 90); mcSoft(x + i * (d + 6), y + 6, 3.3f * c, 2.1f * c, cheek, 190); }
@@ -287,7 +339,7 @@ void mcFill(const float *pt, int n, uint16_t c) {
     }
     uint16_t cc[2] = {c, c}; if (mcSh) { cc[0] = mcShade(c, p); cc[1] = mcC2; }
     uint16_t *row = mc.buf + p * mc.w;
-    for (int x = a; x < b; x++) { const uint16_t f = cc[(x + p) & 1]; if (cov[x] > 3.98f) row[x] = f; else if (cov[x] > 0.05f) row[x] = blend565(f, row[x], (uint8_t)(cov[x] * 63.75f)); }
+    for (int x = a; x < b; x++) { const uint16_t f = cc[(x + p) & 1]; if (cov[x] > (mcPix ? 1.99f : 3.98f)) row[x] = f; else if (!mcPix && cov[x] > 0.05f) row[x] = blend565(f, row[x], (uint8_t)(cov[x] * 63.75f)); }
   }
   mcSh = false;
 }
@@ -327,6 +379,23 @@ void mcLeaf(float x0, float y0, float x1, float y1, float w, float k, uint16_t c
 #define SH RGB565(34, 24, 84)
 inline void mcChin(float x, float y, float rx) { mcSoft(x, y, rx, 5, SH, 34); mcSoft(x, y - 1, rx * 0.8f, 3.5f, SH, 30); }
 
+// Contorno scuro di un pixel, del colore della parte che tocca. Cio' che si disegna dopo (baffi, scintille) resta senza
+void mcOutline() {
+  if (!mcPix) return;
+  static uint16_t o[PX * PX]; const uint16_t sh = mcShadow(); auto bg = [&](uint16_t c) { return c == PX_KEY || c == sh; };
+  for (int y = 0; y < PX - 1; y++) for (int x = 2; x < PX - 2; x++) {      // un pixel solo sopra una riga larga e' una sbavatura
+    uint16_t *q = mc.buf + y * PX + x; if (bg(*q) || !bg(q[-1]) || !bg(q[1])) continue;
+    bool wide = true; for (int i = -2; i <= 2; i++) wide &= !bg(q[PX + i]); if (wide) *q = PX_KEY;
+  }
+  memcpy(o, mc.buf, sizeof(o));
+  for (int y = 0; y < PX; y++) for (int x = 0; x < PX; x++) {
+    if (!bg(o[y * PX + x])) continue; uint16_t c = PX_KEY; bool hit = false;
+    const int dx[4] = {0, -1, 1, 0}, dy[4] = {1, 0, 0, -1};
+    for (int i = 0; i < 4 && !hit; i++) { const int a = x + dx[i], b = y + dy[i]; if (a < 0 || b < 0 || a >= PX || b >= PX) continue; if (!bg(o[b * PX + a])) { c = o[b * PX + a]; hit = true; } }
+    if (hit) mc.buf[y * PX + x] = blend565(RGB565(30, 26, 62), c, darkMode ? 150 : 185);
+  }
+  pxDone = true;
+}
 void mcRana(float b, float s, float t) {
   const uint16_t c = mcMix(RGB565(86, 206, 116), RGB565(116, 168, 114), s), d = mcMix(RGB565(56, 168, 92), RGB565(84, 136, 90), s), l = RGB565(222, 248, 186);
   const float hy = 52 - 1.5f * mp.late, w = 2 * b;
@@ -389,6 +458,7 @@ void mcGattino(float b, float s, float t) {
   for (int i = -1; i <= 1; i += 2) mcE(60 + i * 6, hy + 13, 7.5f, 6, w);
   mcEyes(60, hy + 2, 16, s, t, 3.8f); BLOB(RGB565(240, 120, 138), 56.8f, hy + 7, 63.2f, hy + 7, 60, hy + 10.5f);
   mcMouth(60, hy + 11.5f, 6.5f, 0, 2.8f, hy + 15, 3, -1.6f, hy + 15, 1.9f, t);
+  mcOutline();
   for (int i = -1; i <= 1; i += 2) { mcE(60 + i * 25, hy + 11, 4, 2.5f, MC_PINK); mcL(60 + i * 29, hy + 6, 60 + i * 42, hy + 3, 1.1f, darkMode ? w : d); mcL(60 + i * 29, hy + 10, 60 + i * 42, hy + 11, 1.1f, darkMode ? w : d); }
 }
 void mcPesce(float b, float s, float t) {
@@ -404,9 +474,11 @@ void mcPesce(float b, float s, float t) {
   for (int i = 0; i < 3; i++) mcE(X + rx * (0.25f + i * 0.2f), 60 - r * (0.62f - i * 0.12f), 2.6f - i * 0.4f, 2 - i * 0.3f, d);
   const float f = sinf(t * 2.2f - 0.8f) * 3; BLOB(d, X + rx * 0.5f, 62, X + rx * 0.5f + 9, 58 + f, X + rx * 0.5f + 13, 64 + f, X + rx * 0.5f + 8, 69 + f, X + rx * 0.5f, 68);   // pinna laterale
   mcFace(X - 6, 55, 11, s, t, RGB565(251, 146, 60));
+  mcOutline();
   for (int i = 0; i < 3; i++) {
     float u = t * 1.71f / 6.283185f + i / 3.0f; u -= floorf(u);
     const float q = (2.0f + i * 0.8f) * mcEase(u * 5) * mcEase((1 - u) * 5), x = 22 - i * 3 + 1.5f * sinf(u * 9 + i), y = 46 - 35 * u;
+    if (mcPix) { if (q > 0.9f) { const int z = q > 2.3f ? 2 : 1; pxRect(pxR(mcX(x)), pxR(mcY(y)), z, z, RGB565(125, 211, 252)); } continue; }
     if (q > 0.5f) { mcC(x, y, q, RGB565(125, 211, 252)); mcC(x, y, q - 1.2f, COL_BG); }
   }
 }
@@ -449,7 +521,8 @@ void mcSqualo(float b, float s, float t) {
   BLOB(d, 78, y + 8, 84, y + 9, 91, y + 17 + tl, 86, y + 18 + tl, 79, y + 14);                                                                       // pinnetta dietro
   { const float p[] = {7, y - 1, 11, y - 11, 24, y - 21 - q * 0.6f, 42, top, 62, top + 4, 80, y - 13 + tl * 0.4f, 95, ey - 4, 96, ey + 4, 82, y + 8 + tl * 0.4f, 64, y + 19 + q * 0.6f, 42, y + 24 + q, 22, y + 18 + q * 0.5f, 10, y + 8}; mcBlob(p, 13, c, true); }
   BLOB(w, 9, y + 4, 22, y + 5, 42, y + 8, 62, y + 9, 79, y + 8 + tl * 0.4f, 64, y + 18 + q * 0.6f, 42, y + 23 + q, 22, y + 17 + q * 0.5f, 11, y + 9);      // pancia chiara fino alla coda
-  for (int k = 0; k < 3; k++) mcA(64 + k * 5, y - 4, 6, 0.8f, 1.2f, 1.6f, d);
+  if (mcPix) for (int k = 0; k < 2; k++) pxRect(pxR(mcX(60 + k * 6)), pxR(mcY(y - 7)), 1, 3, d);
+  else for (int k = 0; k < 3; k++) mcA(64 + k * 5, y - 4, 6, 0.8f, 1.2f, 1.6f, d);
   const float f = sinf(ph - 1.2f) * 2.5f - 5 * mp.late; BLOB(d, 50, y + 6, 62, y + 6, 70, y + 14 + f * 0.5f, 76, y + 26 + f, 70, y + 26 + f, 60, y + 20 + f * 0.5f, 52, y + 13);
   const float ox = 34, oy = y - 6;
   const float k = mcEye(ox, oy, 5.6f + s, 6.6f + s, 5.5f, 2.6f, t), g = 1 - mp.worry;
@@ -461,8 +534,10 @@ void mcSqualo(float b, float s, float t) {
     mcE(mx + 0.5f, m + 6 * z0, 3.6f * hx, 1.6f * z0, RGB565(250, 130, 150));
     const float z = 3.6f * (z0 < 1 ? z0 : 1); mcT(mx - 6.5f * hx, m, mx - 2 * hx, m, mx - 4.3f * hx, m + z, MC_WHITE); mcT(mx + 2 * hx, m, mx + 6.5f * hx, m, mx + 4.2f * hx, m + z, MC_WHITE);
   }
+  pxTag = mcPix ? 2 : 0;
   mcCurve(mx, mcLerp(y + 12, m, g), mcLerp(4, 8, g), -2.5f * (1 - g), 0, mcLerp(2.2f, 1.5f, g), MC_INK);
-  if (g > 0.5f) mcL(mx + 8, m, mx + 8 + 2.5f * (2 * g - 1), m - 2.6f * (2 * g - 1), 1.5f, MC_INK);
+  pxTag = 0;
+  if (g > 0.5f && !mcPix) mcL(mx + 8, m, mx + 8 + 2.5f * (2 * g - 1), m - 2.6f * (2 * g - 1), 1.5f, MC_INK);
   if (mp.talk * (1 - g) > 0.03f) mcE(mx, y + 11, 3.4f, mp.talk * (1 - g) * (1.2f + 2.6f * mcSyl(t)), MC_INK);
   if (g > 0.05f) mcE(45, y + 4, 4.4f * g, 2.8f * g, MC_PINK);
 }
@@ -480,10 +555,11 @@ void mcPanda(float b, float s, float t) {
   mcChin(60, 69, 14);
   for (int i = -1; i <= 1; i += 2) { const float ex = hx + i * (25 + q * 0.6f), ey = hy - 19 + q + 0.8f * sinf(t * 0.9f - 0.8f) * i; mcC(ex, ey, 10, k); mcC(ex - i * 0.8f, ey + 1.5f, 5, RGB565(104, 100, 126)); }
   SYM(hx, w, 0, hy - 26, 14, hy - 23.5f, 27, hy - 12, 35, hy + 5, 31, hy + 17, 17, hy + 24, 0, hy + 25);
-  for (int i = -1; i <= 1; i += 2) { BLOB(k, hx + i * 7, hy - 1, hx + i * 12, hy - 8, hx + i * 20, hy - 6, hx + i * 26, hy + 5, hx + i * 24, hy + 13, hx + i * 15, hy + 11); mcC(hx + i * 15, hy + 1, 6.6f, MC_WHITE); }
-  mcEyes(hx, hy + 1, 15, s, t, 3.8f);
-  BLOB(MC_INK, hx - 4, hy + 9.5f, hx, hy + 8.5f, hx + 4, hy + 9.5f, hx, hy + 13);
-  mcMouth(hx, hy + 14.5f, 5.5f, 0, 2.6f, hy + 18.3f, 3, -1.6f, hy + 18, 1.9f, t);
+  for (int i = -1; i <= 1; i += 2) { BLOB(mcPix ? RGB565(96, 100, 128) : k, hx + i * 7, hy - 1, hx + i * 12, hy - 8, hx + i * 20, hy - 6, hx + i * 26, hy + 5, hx + i * 24, hy + 13, hx + i * 15, hy + 11); if (!mcPix) mcC(hx + i * 15, hy + 1, 6.6f, MC_WHITE); }
+  pxLid = MC_WHITE; mcEyes(hx, hy + 1, mcPix ? 16.5f : 15, s, t, 3.8f); pxLid = MC_INK;
+  if (mcPix) pxRect(pxR(mcX(hx)) - 1, pxR(mcY(hy + 8.5f) - 0.5f), 2, 1, MC_INK);      // naso piccolo, staccato dalla bocca
+  else BLOB(MC_INK, hx - 4, hy + 9.5f, hx, hy + 8.5f, hx + 4, hy + 9.5f, hx, hy + 13);
+  mcMouth(hx, hy + (mcPix ? 15.5f : 14.5f), 5.5f, 0, 2.6f, hy + 18.3f, 3, -1.6f, hy + 18, 1.9f, t);
   for (int i = -1; i <= 1; i += 2) mcE(hx + i * 27, hy + 16, 3.4f, 2.2f, MC_PINK);
 }
 void mcStella(float b, float s, float t) {
@@ -499,6 +575,7 @@ void mcStella(float b, float s, float t) {
   mcBlob(q, n / 2, d, true); mcBlob(p, n / 2, c, true);
   mcSoft(53, cy - 20 - 3 * b, 4, 2.6f, 0xFFFF, 150); mcSoft(48.5f, cy - 14 - 2 * b, 1.6f, 1.3f, 0xFFFF, 150);
   mcFace(60, cy + 2, 11.5f, s, t, RGB565(251, 146, 100));
+  mcOutline();
   const float px[3] = {13, 107, 104}, py[3] = {28, 22, 98};
   for (int i = 0; i < 3; i++) {
     const float k = 0.5f + 0.5f * sinf(t * (0.9f + 0.2f * i) + i * 2.1f), r = 6 * mcEase(k), e = r * 0.24f; if (r < 0.8f) continue;
@@ -539,7 +616,7 @@ void mcKoala(float b, float s, float t) {
   SYM(hx, c, 0, hy - 24, 4, hy - 28, 6, hy - 24.5f, 17, hy - 21, 27, hy - 10, 32, hy + 6, 28, hy + 17, 15, hy + 24, 0, hy + 25);
   mcEyes(hx, hy + 1, 17, s, t, 3.8f);
   BLOB(n, hx, hy - 6, hx + 5, hy - 3, hx + 6.5f, hy + 6, hx + 5, hy + 12, hx, hy + 14, hx - 5, hy + 12, hx - 6.5f, hy + 6, hx - 5, hy - 3); mcSoft(hx - 2, hy - 1, 1.7f, 2.6f, 0xFFFF, 110);
-  mcMouth(hx, hy + 16.5f, 4.5f, 2.6f, 0, hy + 20, 3.2f, -1.8f, hy + 18.5f, 2, t);
+  mcMouth(hx, hy + (mcPix ? 18.5f : 16.5f), 4.5f, 2.6f, 0, hy + 20, 3.2f, -1.8f, hy + 18.5f, 2, t);
   for (int i = -1; i <= 1; i += 2) mcE(hx + i * 23, hy + 11, 3.8f, 2.4f, MC_PINK);
 }
 void mcTartaruga(float b, float s, float t) {
@@ -567,7 +644,7 @@ void mcTartaruga(float b, float s, float t) {
 uint8_t mascot = 0;                                // posizione 0..MASCOT_N-1 (in NVS e all'app va MASCOT_ID[mascot])
 
 // Disegna la mascotte nel buffer: centro (cx, cy) in pixel, sc = pixel per unita' della griglia
-void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float b, float s, float t) {
+void mascotDraw1(uint16_t *buf, int w, int h, float cx, float cy, float sc, float b, float s, float t) {
   mcG0 = 10; mcG1 = 105; mcSh = mcLock = false; mcAl = 255;
   mc = {buf, w, h, sc, cx - 60 * sc, cy - 60 * sc};
   mcClipY = 1e6f;
@@ -586,6 +663,25 @@ void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float
     case 10: mcKoala(b, s, t); break;
     case 11: mcTartaruga(b, s, t); break;
     default: mcRana(b, s, t); break;
+  }
+}
+
+// Stile pixel: 10 disegni al secondo (l'effetto e' voluto), poi solo l'ingrandimento
+constexpr float PX_EVERY = 0.1f;
+void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float b, float s, float t) {
+  if (!mcPix) { mascotDraw1(buf, w, h, cx, cy, sc, b, s, t); return; }
+  static float at = -1; static uint8_t who = 0xFF; static bool dk = false;
+  if (mp.t < 0 || who != mascot || dk != darkMode || t < at || t - at >= PX_EVERY) {
+    at = t; who = mascot; dk = darkMode;
+    for (int i = 0; i < PX * PX; i++) pxBuf[i] = PX_KEY;
+    pxDone = false; mascotDraw1(pxBuf, PX, PX, PX / 2, PX / 2, PX / 120.0f, b, s, t); if (!pxDone) mcOutline();
+  }
+  const int k = max(1, (int)(sc * 3 + 0.35f));     // pixel dello schermo per ogni quadretto: intero, cosi' sono tutti uguali
+  const int x0 = (int)cx - PX * k / 2, y0 = (int)cy - PX * k / 2;
+  for (int y = 0; y < PX; y++) for (int x = 0; x < PX; x++) {
+    const uint16_t c = pxBuf[y * PX + x]; if (c == PX_KEY) continue;
+    const int xa = max(0, x0 + x * k), xb = min(w, x0 + x * k + k), ya = max(0, y0 + y * k), yb = min(h, y0 + y * k + k);
+    for (int Y = ya; Y < yb; Y++) for (int X = xa; X < xb; X++) buf[Y * w + X] = c;
   }
 }
 
