@@ -1,4 +1,4 @@
-# CalmDevice v5.4 — "Make it yours"
+# CalmDevice v5.5 — "Make it yours"
 
 Dispositivo per aiutare chi soffre d'ansia a calmarsi: misura battito e SpO2, e guida esercizi di respirazione e rilassamento
 scegliendo e adattando quelli che funzionano meglio per te. **Non e' un dispositivo medico.**
@@ -98,3 +98,6 @@ Nell'app: Impostazioni -> Aggiorna via Bluetooth, scegli `calm_device.ino.bin`, 
 
 ## Novita' v5.4
 - Nuova mascotte: lo Squalo.
+
+## Novita' v5.5
+- Mascotte piu' fluide: espressioni, occhi e bocca cambiano gradualmente, code, pinne e foglie seguono il corpo con morbidezza e nel menu ci sono piu' fotogrammi al secondo.

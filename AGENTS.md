@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.4
+# AGENTS.md — CalmDevice firmware v5.5
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -113,6 +113,11 @@ Verificato sul PC (compilazione con librerie finte, test, rendering delle scherm
 Sostituisce l'orb. 7 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fiammella, Fantasmino, Squalo), se ne vede uno solo, scelto in Opzioni -> Mascotte o dall'app. NVS: chiave `masc`.
 - **Codici (v5.3)**: in NVS e via BLE va il codice fisso `MASCOT_ID` (2 Pesce palla, 4 Fiammella, 5 Fantasmino, 6 Ranocchio, 7 Germoglio, 8 Gattino, 9 Squalo), non la posizione. 0, 1 e 3 erano Nuvoletta, Goccia e Medusa: non riusarli. Se l'app scrive un codice tolto la mascotte non cambia, ma il codice torna indietro com'e', altrimenti la vecchia app lo riscrive senza fine.
 - Disegni via codice su griglia 120x120, antialias a 4 sotto-righe, parametri `b` respiro, `s` agitazione, `t` tempo. Nessuna bitmap: la flash e' quasi piena.
+- **Movimenti fluidi (v5.5)**: i disegni non leggono i valori richiesti ma la posa `mp` (`McPose`), che li insegue. Regole per non far tornare gli scatti:
+  - niente `if (s > ...)` che fa comparire o sparire qualcosa: usare `mp.calm`, `mp.worry`, `mp.talk` (0..1) come quantita';
+  - oscillazioni a velocita' variabile: `sinf(t * v + mp.sp * k)`, mai `sinf(t * (v + s * k))` (con `t` grande salta quando cambia `s`); `v` multiplo di 0.01 e `k` intero, cosi' la ripartenza di `t` (`MC_LOOP`) non si nota;
+  - parti leggere (code, pinne, foglie, orlo): `mp.late` al posto di `b` e una fase in ritardo.
+  - Fotogrammi: `MASC_MS` 25 ms per i riquadri, `MASC_BIG_MS` 33 ms per il canvas intero, 80 ms a schermo attenuato. Test: `host_test/harness9.cpp` (quanto cambia l'immagine tra due fotogrammi).
 - Le versioni piccole (`mascotBox`) riusano il buffer del canvas: non disegnare altro nel canvas tra `mascotBox` e il suo push.
 - Dove appare: accensione (`bootAnimation`, al posto del vecchio delay), menu, attesa del battito, esercizi (respiro, passi, conteggio), riepilogo. NON durante l'aggiornamento firmware.
 - `sessionMood` non supera 0.6: negli esercizi la mascotte non ha mai la faccia spaventata. Non cambiarlo senza motivo.
@@ -137,9 +142,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.5") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.6") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.5` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.6` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)

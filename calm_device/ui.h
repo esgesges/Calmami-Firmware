@@ -22,7 +22,7 @@
 #include "history.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "5.4"
+#define FW_VERSION "5.5"
 #endif
 
 // ======================= Configurazione =======================
@@ -234,8 +234,9 @@ void pushCanvas() { if (canvasOk()) tft.drawRGBBitmap(CV_X, cvY, canvas->getBuff
 
 // ======================= Mascotte sullo schermo =======================
 uint32_t talkUntil = 0;                           // la bocca si muove fino a questo istante
-inline float mascotTime() { return (millis() % 600000UL) / 1000.0f; }
-inline float idleBreath() { return 0.5f - 0.5f * cosf(mascotTime() * 1.2566f); }      // respiro calmo, 5 s
+inline float mascotTime() { return (millis() % 628319UL) / 1000.0f; }      // MC_LOOP
+constexpr uint32_t MASC_MS = 25, MASC_BIG_MS = 33;                        // un fotogramma: riquadro piccolo, canvas intero
+inline float idleBreath() { return 0.5f - 0.5f * cosf(mascotTime() * 1.26f); }      // respiro calmo, 5 s
 void startTalk(const char *s) { talkUntil = millis() + 400 + 35 * strlen(s); }
 bool talking() { return (int32_t)(talkUntil - millis()) > 0; }
 // Mascotte al centro del canvas grande (dopo renderRing/renderGauge). grow 0..1 = entrata in scena
@@ -524,7 +525,7 @@ void listTick() {
 }
 // Piccolo saltello della mascotte quando si preme
 uint32_t popAt = 0;
-float popScale(float amp) { const float k = (millis() - popAt) / 320.0f; return k < 1.0f ? 1.0f + amp * sinf(k * 3.14159f) : 1.0f; }
+float popScale(float amp) { const float k = (millis() - popAt) / 480.0f; return k < 1.0f ? 1.0f + 1.5f * amp * sinf(k * 6.28318f) * (1 - k) * (1 - k) * 1.3f : 1.0f; }   // su, un po' giu', fermo
 
 // ======================= Menu principale =======================
 constexpr int MM_N = 6, MM_Y0 = 30, MM_STEP = 34, MM_H = 31;
@@ -593,7 +594,7 @@ void mainMascotTick() {
     else mainSay(MASCOT_SAY[mascot][(now / 1000 + mmSayN) % 3], 9000);
     wasSleepy = sleepy; mmSayN++;
   }
-  if (mascotDue(sleepy ? 120 : 60)) mascotBox(2, 230, 88, 88, 0.70f * popScale(0.07f), idleBreath(), sleepy ? 0.0f : 0.45f);
+  if (mascotDue(sleepy ? 80 : MASC_MS)) mascotBox(2, 230, 88, 88, 0.70f * popScale(0.07f), idleBreath(), sleepy ? 0.0f : 0.45f);
 }
 void enterMain() {
   if (themePending) { setTheme(themeWant); themePending = false; }
@@ -757,7 +758,7 @@ void pulseTick(BtnEvent b) {
   float target = bpm ? constrain((bpm - 40) / 140.0f, 0.0f, 1.0f) : 0.0f;
   if (fabsf(target - gaugeFrac) > 0.004f) gaugeFrac += (target - gaugeFrac) * 0.25f; else gaugeFrac = target;
   if (!bpm) {                                      // attesa della misura: la mascotte tiene compagnia
-    if (canvasOk() && mascotDue(50)) {
+    if (canvasOk() && mascotDue(MASC_BIG_MS)) {
       renderGauge(0, COL_TRACK);
       const bool err = !s1.ok && !s2.ok;
       mascotOnCanvas(98, 1.12f, idleBreath(), err ? 0.8f : 0.45f);
@@ -935,12 +936,12 @@ void setMascot(uint8_t m) { mascot = m % MASCOT_N; prefs.putUChar("masc", MASCOT
 void mascotTick(BtnEvent b) {
   if (b == BTN_LONG) { buzzSelect(); publishConfig(); enterSettings(); seSelect(SE_MASC); return; }
   if (b == BTN_SHORT) { buzzClick(); setMascot(mascot + 1); drawMascotName(); popAt = millis(); }
-  if (canvasOk() && mascotDue(40)) {
+  if (canvasOk() && mascotDue(MASC_BIG_MS)) {
     static float ring = 0;
     ring += ((mascot + 1) / (float)MASCOT_N - ring) * 0.25f;
     renderRing(ring, COL_ACCENT);
-    const float k = 1.0f - constrain((millis() - popAt) / 260.0f, 0.0f, 1.0f);
-    mascotOnCanvas(100, 1.35f * (1.0f - 0.25f * k * k), idleBreath(), 0.45f);        // il nuovo personaggio cresce
+    const float u = constrain((millis() - popAt) / 450.0f, 0.0f, 1.0f), k = (1 - u) * (1 - u) * cosf(u * 5);
+    mascotOnCanvas(100, 1.35f * (1.0f - 0.25f * k), idleBreath(), 0.45f);        // il nuovo personaggio cresce
     pushCanvas();
   }
 }
@@ -1194,7 +1195,7 @@ void enterPrompt() {
   ledsOff();
 }
 void tickPrompt() {
-  if (mascotDue(60)) mascotBox(70, 207, 100, 82, 0.70f, idleBreath(), sessionMood(stepIdx / (float)pr->n + 0.1f));
+  if (mascotDue(MASC_MS)) mascotBox(70, 207, 100, 82, 0.70f, idleBreath(), sessionMood(stepIdx / (float)pr->n + 0.1f));
   const Step &s = pr->steps[stepIdx];
   if (stepWait) {
     if ((int32_t)(millis() - stepStart) < 0) return;
@@ -1221,7 +1222,7 @@ void drawCount() {
   renderGauge(countVal / 10.0f, techColor(tech));
   // a ogni pressione la mascotte si gonfia e poi si sgonfia
   const float k = constrain(1.0f - (millis() - countAt) / 1800.0f, 0.0f, 1.0f);
-  mascotOnCanvas(90, 1.12f, k > 0 ? k : idleBreath() * 0.5f, sessionMood((millis() - sessStart) / (float)COUNT_MAX_MS));
+  mascotOnCanvas(90, 1.12f, max(smooth01(k), idleBreath() * 0.5f), sessionMood((millis() - sessStart) / (float)COUNT_MAX_MS));
   char buf[10]; snprintf(buf, sizeof buf, "%d su 10", countVal);
   txtG(*canvas, buf, 100, 180, AL_C, F_MDB, 1, COL_TEXT, 0, 0, COL_BG);
   pushCanvas();
@@ -1326,7 +1327,7 @@ void enterReady() {
 void readyTick(BtnEvent b) {
   if (b == BTN_LONG) { endSession(false); return; }
   if (millis() - readyAt >= READY_MS) { beginExercise(); return; }
-  if (canvasOk() && mascotDue(40)) {
+  if (canvasOk() && mascotDue(MASC_BIG_MS)) {
     renderRing(1.0f - (millis() - readyAt) / (float)READY_MS, techColor(tech));      // si svuota: mostra quanto manca
     mascotOnCanvas(92, 1.32f, 0.0f, 0.6f);        // ferma: il respiro da seguire inizia con l'esercizio
     pushCanvas();
@@ -1395,7 +1396,7 @@ void waitTick(BtnEvent b) {
   if (b == BTN_LONG) { buzzSelect(); enterMain(); return; }
   if (b == BTN_SHORT) { beginPanic(); emergencyPress(); return; }      // conta gia' come prima delle 4 pressioni di aiuto
   if (combinedBpm() || (!s1.ok && !s2.ok) || millis() - waitAt > (anyFinger() ? WAIT_FINGER_MS : WAIT_NOFINGER_MS)) { beginPanic(); return; }
-  if (canvasOk() && mascotDue(40)) {
+  if (canvasOk() && mascotDue(MASC_BIG_MS)) {
     renderRing(0, COL_TRACK);
     mascotOnCanvas(92, 1.32f, idleBreath(), 0.45f);
     ledBlue(idleBreath() * 0.6f);
@@ -1482,7 +1483,7 @@ void historyTick(BtnEvent b) {
   if (b == BTN_LONG || (b == BTN_SHORT && !hlog.n)) { buzzSelect(); enterMain(); return; }
   if (b == BTN_SHORT) { buzzClick(); hiPage = (hiPage + 1) % hiPages(); drawHistory(); }
   historyBars();
-  if (!hlog.n && mascotDue(60)) mascotBox(65, 170, 110, 106, 0.86f, idleBreath(), 0.2f);
+  if (!hlog.n && mascotDue(MASC_MS)) mascotBox(65, 170, 110, 106, 0.86f, idleBreath(), 0.2f);
 }
 
 // ======================= Battito a riposo =======================
@@ -1520,13 +1521,13 @@ void restTick(BtnEvent b) {
     restExit(); return;
   }
   if (b == BTN_SHORT && restPhase != 1) { buzzClick(); rest = RestMeter(); restSec = millis(); restPhase = 1; restDraw(); return; }
-  if (restPhase != 1) { if (mascotDue(60)) mascotBox(65, 158, 110, 90, 0.76f, idleBreath(), 0.2f); return; }
+  if (restPhase != 1) { if (mascotDue(MASC_MS)) mascotBox(65, 158, 110, 90, 0.76f, idleBreath(), 0.2f); return; }
   bpmStrip();
   if (millis() - restSec >= 1000) { restSec = millis(); rest.add(combinedBpm()); }       // senza dito il conteggio si ferma, non riparte
   const char *l = combinedBpm() ? "Respira come sempre" : anyFinger() ? "Ti ascolto..." : "Appoggia il dito";
   if (l != restLabel) { restLabel = l; tft.fillRect(0, 270, 240, 29, COL_BG); txt(l, 120, 283, AL_C, F_MD, 1, COL_TEXT, 0, 0); }
   if (rest.done()) { restPhase = 2; buzzEnd(); restDraw(); return; }
-  if (canvasOk() && mascotDue(50)) {
+  if (canvasOk() && mascotDue(MASC_BIG_MS)) {
     renderRing(rest.n / (float)REST_N, COL_ACCENT);
     mascotOnCanvas(100, 1.35f, 0.5f, 0.2f);         // ferma: qui non deve guidare il respiro
     pushCanvas();
@@ -1594,7 +1595,7 @@ void setupTick(BtnEvent b) {
   if (b == BTN_NONE) {
     const bool done = suStep == SU_DONE;
     setupBar();
-    if (mascotDue(60)) mascotBox(65, 158, 110, 90, 0.72f * popScale(0.07f), idleBreath(), done ? 0.1f : 0.45f);
+    if (mascotDue(MASC_MS)) mascotBox(65, 158, 110, 90, 0.72f * popScale(0.07f), idleBreath(), done ? 0.1f : 0.45f);
     return;
   }
   const bool s = b == BTN_SHORT;
@@ -1635,7 +1636,7 @@ void enterUpdate() {
 }
 void updateTick(BtnEvent b) {
   if (b != BTN_NONE) { buzzClick(); enterMain(); return; }
-  if (mascotDue(60)) mascotBox(65, 166, 110, 106, 0.86f, idleBreath(), 0.45f);
+  if (mascotDue(MASC_MS)) mascotBox(65, 166, 110, 106, 0.86f, idleBreath(), 0.45f);
 }
 
 // ======================= Aggiornamento via BLE (dall'app) =======================
@@ -1700,7 +1701,7 @@ void bleOtaTick(BtnEvent b) {
     }
   }
   // poche immagini al secondo durante il trasferimento: il tempo serve alla flash
-  if (mascotDue(otaState == OTA_RECV ? 160 : 60))
+  if (mascotDue(otaState == OTA_RECV ? 160 : MASC_MS))
     mascotBox(70, 158, 100, 96, 0.78f, idleBreath(), otaState == OTA_DONE ? 0.1f : 0.45f);
   if (boDoneAt && millis() - boDoneAt > 2000) ESP.restart();
 }
@@ -1848,11 +1849,11 @@ void uiLoop(BtnEvent b) {
       if (b == BTN_LONG) endSession(false);
       else if (millis() - sessStart > COUNT_MAX_MS) { endReason = 0; endSession(true); }
       else if (b == BTN_SHORT) { buzzClick(); countVal = countVal % 10 + 1; countAt = millis(); drawCount(); }
-      else if (mascotDue(50)) drawCount();
+      else if (mascotDue(MASC_BIG_MS)) drawCount();
       break;
     case SCR_SUMMARY:
       if (b != BTN_NONE) { buzzClick(); enterMain(); }
-      else { summaryTick(); if (mascotDue(60)) mascotBox(4, 28, 86, 84, 0.72f, idleBreath(), 0.1f); }
+      else { summaryTick(); if (mascotDue(MASC_MS)) mascotBox(4, 28, 86, 84, 0.72f, idleBreath(), 0.1f); }
       break;
     case SCR_READY: readyTick(b); if (screen == SCR_READY) bpmStrip(); break;
     case SCR_WAIT: waitTick(b); if (screen == SCR_WAIT) bpmStrip(); break;
