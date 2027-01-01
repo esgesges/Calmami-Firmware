@@ -22,7 +22,7 @@
 #include "history.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "5.3"
+#define FW_VERSION "5.4"
 #endif
 
 // ======================= Configurazione =======================

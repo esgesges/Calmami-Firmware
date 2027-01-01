@@ -74,7 +74,7 @@ int main() {
   for (int m = 0; m < MASCOT_N; m++) { setMascot(m); enterPulse(); g_millis = 262100; pulseEnter = 0; run(120); snprintf(n, 40, "s%d", m); snap(n); }
   s1.ok = s2.ok = true;
   // scelta dal menu Opzioni
-  setMascot(5); enterSettings(); press(); press(); press(); snap("t_settings"); hold(); CHK(screen == SCR_MASCOT);
+  setMascot(MASCOT_N - 1); enterSettings(); press(); press(); press(); snap("t_settings"); hold(); CHK(screen == SCR_MASCOT);
   press(); CHK(mascot == 0); press(); CHK(mascot == 1); run(300); snap("t_pick");
   hold(); CHK(screen == SCR_SETTINGS && seSel == 3 && prefs.getUChar("masc", 99) == MASCOT_ID[1]);
   CHK(configChar->last.size() == 4 && configChar->last[3] == MASCOT_ID[1]);
