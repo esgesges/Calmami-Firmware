@@ -31,11 +31,20 @@ constexpr uint32_t PWM_BL_MAX = 1023;
 constexpr uint32_t PWM_BL_MIN = 40;               // below ~4% the transistor does not switch cleanly
 
 // ---------------- Backlight ----------------
+// level 0..100 = luminosita' scelta. Da 0 a BL_DEEP (schermo a riposo) scende sotto il minimo: la frequenza cala a 5 kHz,
+// cosi' l'impulso resta lungo quanto basta al transistor (12/1024 a 5 kHz = 2,3 us; 40/1024 a 20 kHz = 2 us).
+constexpr float    BL_DEEP = -10.0f;
+constexpr uint32_t PWM_BL_DEEP_HZ = 5000;
+constexpr uint32_t PWM_BL_DEEP_MIN = 12;          // circa 1,2%
 inline void backlightSetLevel(float level) {
-  float x = level / 100.0f;
-  if (x < 0.0f) x = 0.0f;
-  if (x > 1.0f) x = 1.0f;
-  uint32_t duty = PWM_BL_MIN + (uint32_t)((PWM_BL_MAX - PWM_BL_MIN) * x * x);   // quadratic curve
+  static bool deep = false;
+  if (level < BL_DEEP) level = BL_DEEP;
+  if (level > 100.0f) level = 100.0f;
+  const bool d = level < 0.0f;
+  if (d != deep) { deep = d; ledcWrite(PIN_BACKLIGHT, PWM_BL_MIN); ledcChangeFrequency(PIN_BACKLIGHT, d ? PWM_BL_DEEP_HZ : PWM_BL_HZ, PWM_BL_BIT); }
+  const float x = level / (d ? BL_DEEP : 100.0f);
+  const uint32_t duty = d ? PWM_BL_MIN - (uint32_t)((PWM_BL_MIN - PWM_BL_DEEP_MIN) * x + 0.5f)
+                          : PWM_BL_MIN + (uint32_t)((PWM_BL_MAX - PWM_BL_MIN) * x * x);   // quadratic curve
   ledcWrite(PIN_BACKLIGHT, duty);
 }
 

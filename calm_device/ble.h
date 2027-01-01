@@ -11,7 +11,7 @@
 //                         durata s (u16 LE), bpm iniziale, bpm finale, spo2 media, eta' s (u16 LE, 0 = appena finita)]
 //   0x02 emergenza     : [02]   (4 pressioni in modalita' panico)
 //   0x04 misura live   : [04, bpm, spo2]   (1 al secondo; 0 = nessuna misura)
-// Impostazioni (read/write/notify su CONFIG_UUID): [luminosita' idx 0-4, volume idx 0-3, tema 0 chiaro/1 scuro, mascotte 0-5]
+// Impostazioni (read/write/notify su CONFIG_UUID): [luminosita' idx 0-4, volume idx 0-3, tema 0 chiaro/1 scuro, codice mascotte (MASCOT_ID in mascot.h)]
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>

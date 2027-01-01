@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.2
+# AGENTS.md — CalmDevice firmware v5.3
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -94,7 +94,7 @@ Servizio CalmDevice `7a1c0001-5b2e-4f6a-9c3d-2e8f1a4b6c01`:
 - Comando `...0003` (write): `0x01 <id>` avvia tecnica (ritmo standard) · `0x02` stop · **`0x03 <m>` avvia l'esercizio adattivo (1 = panico, 2 = ansia)** · `0x10` modalita' aggiornamento (solo dal menu principale)
 - Comando `0x20`: azzera la cronologia "make it yours".
 - Eventi `...0004` (notify, v4.1): `0x01` fine sessione = `[01, tecnica, contesto(0 manuale/1 panico/2 ansia), motivo|0x80 se emergenza, durata u16 LE, bpm iniziale, bpm finale, spo2 media, eta' u16 LE (secondi da quando e' finita)]` (11 byte; le sessioni concluse senza telefono sono messe in coda in RAM, max 8, e inviate 3 s dopo la connessione) · `0x02` emergenza (ripetuta ogni secondo finche' e' consegnata) · `0x04 [bpm, spo2]` misura live a 1 Hz.
-- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, mascotte 0-5]`. La luminosita' e' l'indice piu' vicino in `BL_LEVELS`; se l'app riscrive lo stesso indice, il valore fine scelto sul dispositivo resta. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il tema scritto durante una sessione si applica al ritorno al menu.
+- Impostazioni `...0005` (read/write/notify): `[luminosita 0-4, volume 0-3, tema 0 chiaro/1 scuro, codice mascotte]`. La luminosita' e' l'indice piu' vicino in `BL_LEVELS`; se l'app riscrive lo stesso indice, il valore fine scelto sul dispositivo resta. Il quarto byte c'e' dalla v4.2; se l'app ne scrive solo 3 la mascotte resta invariata. Il tema scritto durante una sessione si applica al ritorno al menu.
 - **Emergenza (v4.1)**: nell'esercizio "attacco di panico" (adattivo, contesto 0) 4 pressioni brevi del pulsante entro 4 s inviano l'evento `0x02`, suonano il buzzer e mostrano "EMERGENZA inviata"; se il telefono non c'e' si apre `SCR_HELP` e si riprova ogni secondo. La posizione, l'SMS e la chiamata sono fatti dall'app, non dal firmware.
 L'app Android (`com.calmami`) resta compatibile: nessun comando e' stato rimosso; EVENT e CONFIG sono opzionali per le app piu' vecchie.
 
@@ -110,7 +110,8 @@ Verificato sul PC (compilazione con librerie finte, test, rendering delle scherm
 `TFT_INVERT` in `ui.h` (false). La libreria Adafruit ST7789 attiva l'inversione (INVON) in `init()`; su questo pannello il tema scuro appariva chiaro e viceversa. Se i colori risultano al negativo, cambiare questo valore, non i temi.
 
 ## Mascotte (v4.2, `mascot.h`)
-Sostituisce l'orb. 6 personaggi (0 Nuvoletta, 1 Goccia, 2 Pesce palla, 3 Medusa, 4 Fiammella, 5 Fantasmino), se ne vede uno solo, scelto in Opzioni -> Mascotte o dall'app. NVS: chiave `masc`.
+Sostituisce l'orb. 6 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fiammella, Fantasmino), se ne vede uno solo, scelto in Opzioni -> Mascotte o dall'app. NVS: chiave `masc`.
+- **Codici (v5.3)**: in NVS e via BLE va il codice fisso `MASCOT_ID` (2 Pesce palla, 4 Fiammella, 5 Fantasmino, 6 Ranocchio, 7 Germoglio, 8 Gattino), non la posizione. 0, 1 e 3 erano Nuvoletta, Goccia e Medusa: non riusarli. Se l'app scrive un codice tolto la mascotte non cambia, ma il codice torna indietro com'e', altrimenti la vecchia app lo riscrive senza fine.
 - Disegni via codice su griglia 120x120, antialias a 4 sotto-righe, parametri `b` respiro, `s` agitazione, `t` tempo. Nessuna bitmap: la flash e' quasi piena.
 - Le versioni piccole (`mascotBox`) riusano il buffer del canvas: non disegnare altro nel canvas tra `mascotBox` e il suo push.
 - Dove appare: accensione (`bootAnimation`, al posto del vecchio delay), menu, attesa del battito, esercizi (respiro, passi, conteggio), riepilogo. NON durante l'aggiornamento firmware.
@@ -136,9 +137,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.3") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.4") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.3` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.4` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)
@@ -148,7 +149,7 @@ L'app confronta il tag con la versione letta dal dispositivo: se non coincidono,
 - **Aiuto (`SCR_HELP`)**: messaggio per chi e' vicino. Ignora le pressioni nei primi 2 s, perche' chi preme a raffica la chiuderebbe. Se il telefono torna, l'emergenza parte comunque.
 - **Registro (`history.h`)**: sessioni da almeno 15 s. Il dispositivo non ha un orologio: ordine si', date no.
 - **Promemoria**: conta dal ritorno al menu o dall'ultimo promemoria, solo a dispositivo acceso e nel menu.
-- **Schermo**: dopo `IDLE_MS` (30 s) senza pressioni scende all'8% nel menu, negli elenchi, nel riepilogo e nella guida (`canDim()`, v5.1); mai durante esercizi, misure, aiuto e aggiornamento; la prima pressione (breve o lunga) lo riaccende soltanto, senza cambiare voce ne' confermare (v5.0). Per il risveglio usare `btnFirm` (30 ms), non `btnHeld`: un disturbo sul pulsante riaccendeva lo schermo. Ogni risveglio e' graduale: `wakeScreen()` / `lightTick()`, `WAKE_MS` = 400 ms.
+- **Schermo**: dopo `IDLE_MS` (30 s) senza pressioni scende a `BL_DEEP` (circa 1,2% di luce, sotto la luminosita' minima; PWM a 5 kHz invece di 20, v5.3) nel menu, negli elenchi, nel riepilogo e nella guida (`canDim()`, v5.1); mai durante esercizi, misure, aiuto e aggiornamento; la prima pressione (breve o lunga) lo riaccende soltanto, senza cambiare voce ne' confermare (v5.0). Per il risveglio usare `btnFirm` (30 ms), non `btnHeld`: un disturbo sul pulsante riaccendeva lo schermo. Ogni risveglio e' graduale: `wakeScreen()` / `lightTick()`, `WAKE_MS` = 400 ms.
 - Chiavi NVS nuove: `rest`, `auto`, `setup`, `rem`, `hl`. Test: `host_test/harness6.cpp`.
 
 ## Transizioni (v5.2)

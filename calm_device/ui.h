@@ -22,7 +22,7 @@
 #include "history.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "5.2"
+#define FW_VERSION "5.3"
 #endif
 
 // ======================= Configurazione =======================
@@ -371,7 +371,7 @@ bool    autoPanic = true, setupDone = false;       // avvio automatico all'accen
 uint8_t remIdx = 0;                                // promemoria: 0 spento, poi ore
 constexpr uint8_t REM_N = 4;
 bool    dimmed = false;                            // schermo attenuato perche' nessuno lo usa
-constexpr float DIM_LEVEL = 8.0f;
+constexpr float DIM_LEVEL = BL_DEEP;               // sotto lo zero: piu' scuro della luminosita' minima (hardware.h)
 uint32_t lastUse = 0;                             // ultima pressione o cambio di schermata
 // Ogni cambio di luce passa da qui. lightTick() la porta gradualmente al valore richiesto.
 float   blNow = 0, blA = 0, blB = 0; uint32_t blT0 = 0, blDur = 0; bool fading = false;
@@ -404,7 +404,7 @@ void loadSettings() {
   }
   buzVol = prefs.getUChar("vol", 2); if (buzVol >= BUZ_N) buzVol = 2;
   setTheme(prefs.getBool("dark", true));
-  mascot = prefs.getUChar("masc", 0); if (mascot >= MASCOT_N) mascot = 0;
+  mascot = mascotFromId(prefs.getUChar("masc", MASCOT_ID[0])); if (mascot >= MASCOT_N) mascot = 0;   // tolta: la prima
   restBpm = prefs.getUChar("rest", 0); if (restBpm < 35 || restBpm > 130) restBpm = 0;
   autoPanic = prefs.getBool("auto", true);
   setupDone = prefs.getBool("setup", false);
@@ -423,7 +423,7 @@ void loadSettings() {
   rng = AdRng(esp_random() | 1);
 }
 void saveHistory() { prefs.putBytes("ad", &hist, sizeof hist); }
-void publishConfig() { bleSetConfig(blNearest(), buzVol, darkMode ? 1 : 0, mascot); }
+void publishConfig() { bleSetConfig(blNearest(), buzVol, darkMode ? 1 : 0, MASCOT_ID[mascot]); }
 
 // ======================= Stato schermate =======================
 Screen screen = SCR_MAIN;
@@ -931,7 +931,7 @@ void enterMascot() {
   txt("Premi: cambia  Tieni: OK", 120, 308, AL_C, F_SM, 1, COL_MUTED, 0, 0);
   drawMascotName();
 }
-void setMascot(uint8_t m) { mascot = m % MASCOT_N; prefs.putUChar("masc", mascot); }
+void setMascot(uint8_t m) { mascot = m % MASCOT_N; prefs.putUChar("masc", MASCOT_ID[mascot]); }
 void mascotTick(BtnEvent b) {
   if (b == BTN_LONG) { buzzSelect(); publishConfig(); enterSettings(); seSelect(SE_MASC); return; }
   if (b == BTN_SHORT) { buzzClick(); setMascot(mascot + 1); drawMascotName(); popAt = millis(); }
@@ -1727,7 +1727,7 @@ void handleCommands() {
     case 0x20: hist = AdHistory(); saveHistory(); buzzEnd(); break;       // azzera "make it yours"
   }
 }
-// Impostazioni scritte dall'app: [luminosita' 0-4, volume 0-3, tema 0/1, mascotte 0-5 (assente = invariata)]
+// Impostazioni scritte dall'app: [luminosita' 0-4, volume 0-3, tema 0/1, codice mascotte MASCOT_ID (assente = invariata)]
 void handleConfig() {
   if (!pendingCfg) return;
   uint8_t bl = pendingCfgVal[0], vol = pendingCfgVal[1], dk = pendingCfgVal[2], ms = pendingCfgVal[3];
@@ -1737,8 +1737,9 @@ void handleConfig() {
   buzVol = vol;
   prefs.putUChar("vol", buzVol); prefs.putBool("dark", dk == 1);
   if (dimmed) wakeScreen(); else fadeLight((float)blPct, 300);
-  if (ms < MASCOT_N && ms != mascot) {
-    setMascot(ms);
+  const uint8_t mi = mascotFromId(ms);
+  if (mi < MASCOT_N && mi != mascot) {
+    setMascot(mi);
     if (screen == SCR_MAIN && !bootAutoPending) mainSay("Eccomi!", 4000);
     else if (screen == SCR_SETTINGS) drawSettingsRow(SE_MASC);
     else if (screen == SCR_MASCOT) drawMascotName();
@@ -1750,7 +1751,9 @@ void handleConfig() {
       else if (screen == SCR_STRESS) enterStress(); else enterMain();
     } else { themePending = true; themeWant = (dk == 1); }       // si applica al ritorno al menu
   }
-  bleSetConfig(blNearest(), buzVol, dk, mascot);         // conferma all'app i valori applicati
+  // Conferma all'app i valori applicati. Una mascotte tolta si conferma com'e': l'app fino alla 1.0 la riscriverebbe all'infinito.
+  const bool gone = ms == 0 || ms == 1 || ms == 3;
+  bleSetConfig(blNearest(), buzVol, dk, gone ? ms : MASCOT_ID[mascot]);
   buzzClick();
 }
 

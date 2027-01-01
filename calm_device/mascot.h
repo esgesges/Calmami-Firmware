@@ -3,13 +3,17 @@
 // Le coordinate dei disegni sono su una griglia 120x120; McTarget le porta alla dimensione voluta.
 // Non dipende dal display: scrive in un buffer RGB565 qualsiasi (si riusa quello del canvas).
 //   b = respiro 0..1 (0 = sgonfia, 1 = piena)   s = agitazione 0..1 (0 = serena)   t = tempo in secondi
-// Per aggiungerne una: funzione di disegno + voce in MASCOT_NAME, MASCOT_SAY e nello switch di mascotDraw,
-// poi lo stesso indice nell'app (Mascots.kt).
+// Per aggiungerne una: funzione di disegno + voce in MASCOT_NAME, MASCOT_ID (codice nuovo), MASCOT_SAY e nello
+// switch di mascotDraw, poi lo stesso nell'app (Mascots.kt).
 #include "types.h"
 #include "theme.h"
 
 constexpr uint8_t MASCOT_N = 6;
-const char *MASCOT_NAME[MASCOT_N] = {"Nuvoletta", "Goccia", "Pesce palla", "Medusa", "Fiammella", "Fantasmino"};
+const char *MASCOT_NAME[MASCOT_N] = {"Ranocchio", "Germoglio", "Gattino", "Pesce palla", "Fiammella", "Fantasmino"};
+// Codice fisso di ogni mascotte: e' quello salvato in NVS e scambiato con l'app. Non riusare mai un codice
+// (0 Nuvoletta, 1 Goccia e 3 Medusa: tolte nella v5.3). L'ordine nel menu invece si puo' cambiare.
+const uint8_t MASCOT_ID[MASCOT_N] = {6, 7, 8, 2, 4, 5};
+inline uint8_t mascotFromId(uint8_t id) { for (uint8_t i = 0; i < MASCOT_N; i++) if (MASCOT_ID[i] == id) return i; return 0xFF; }
 
 uint16_t blend565(uint16_t fg, uint16_t bg, uint8_t alpha);      // in ui.h
 uint16_t lerp565(uint16_t a, uint16_t b, uint8_t t);
@@ -157,35 +161,62 @@ inline uint16_t mcMix(uint16_t a, uint16_t b, float s) { return lerp565(a, b, (u
 inline uint16_t mcShadow() { return darkMode ? RGB565(28, 42, 58) : RGB565(208, 216, 230); }
 
 // ======================= Personaggi =======================
-void mcNuvoletta(float b, float s, float t) {
-  const float k = 0.82f + 0.2f * b;
-  // sul tema chiaro la nuvola bianca sparirebbe: tinta piu' scura
-  const uint16_t c = darkMode ? mcMix(RGB565(238, 244, 255), RGB565(139, 150, 179), s)
-                              : mcMix(RGB565(176, 200, 238), RGB565(125, 137, 170), s);
-  if (s < 0.35f) {                                 // arcobaleno: semicerchi uno dentro l'altro
-    const uint16_t rb[4] = {RGB565(248, 113, 113), RGB565(251, 191, 36), RGB565(52, 211, 153), RGB565(96, 165, 250)};
-    mcClipY = 74;
-    for (int i = 0; i < 4; i++) mcC(60, 74, 54 - i * 4, rb[i]);
-    mcC(60, 74, 38, COL_BG);
-    mcClipY = 1e6f;
-  } else if (s > 0.5f) {                           // pioggia solo se agitata
-    for (int i = 0; i < 5; i++) { const float y = fmodf(t * 45 + i * 17, 34); mcL(36 + i * 12, 82 + y, 34 + i * 12, 87 + y, 2.2f, RGB565(96, 165, 250)); }
-    if (s > 0.8f && fmodf(t, 2.6f) < 0.3f) {
-      mcT(64, 78, 52, 98, 66, 94, RGB565(251, 191, 36)); mcT(56, 95, 73, 91, 55, 114, RGB565(251, 191, 36));
-    }
-  }
-  mcC(60 - 25 * k, 64, 16 * k, c); mcC(60 + 25 * k, 64, 16 * k, c);
-  mcC(60 - 9 * k, 52, 20 * k, c);  mcC(60 + 13 * k, 54, 17 * k, c);
-  mcR(60 - 38 * k, 60, 76 * k, 21 * k, 10 * k, c);
-  mcFace(60, 62, 10, s, t, MC_PINK);
+// Occhi e bocca sciolti, per i musetti che non usano mcFace
+void mcEyes(float x, float y, float d, float s, float t, float r0 = 3.0f) {
+  if (s < 0.35f || fmodf(t, 3.7f) < 0.14f) { mcA(x - d, y, 4, 0.1f, 0.9f, 2.2f, MC_INK); mcA(x + d, y, 4, 0.1f, 0.9f, 2.2f, MC_INK); }
+  else { const float r = r0 + s * 1.5f; for (int i = -1; i <= 1; i += 2) { mcC(x + i * d, y, r, MC_INK); mcC(x + i * d + 1.2f, y - 1.4f, 1.3f, MC_WHITE); } }
 }
-void mcGoccia(float b, float s, float t) {
-  const float j = s > 0.65f ? sinf(t * 38) * 1.6f * s : 0, w = 36 - 7 * b + (1 - s) * 4, h = 22 + 13 * b, y = 100 - h, x = 60 + j;
-  const uint16_t c = RGB565(45, 212, 191);
-  mcE(60, 102, w + 3, 4, mcShadow());
-  mcE(x, y, w, h, c); mcT(x - 12, y - h + 5, x, y - h - 13, x + 12, y - h + 5, c); mcC(x, y - h - 10, 3, c);
-  mcE(x - w * 0.5f, y - h * 0.45f, 5, 3.5f, RGB565(184, 255, 242));
-  mcFace(x, y - 2, 11, s, t, MC_PINK);
+void mcMouth(float x, float y, float w, float s, float t) {
+  if (mcTalk) mcE(x, y + 3, 3.2f, 1.2f + 2.6f * fabsf(sinf(t * 9)), MC_INK);
+  else if (s > 0.65f) mcA(x, y + w, w, 1.2f, 1.8f, 2.2f, MC_INK);
+  else mcA(x, y - w * 0.4f, w, 0.15f, 0.85f, 2.2f, MC_INK);
+}
+void mcRana(float b, float s, float t) {
+  const uint16_t c = mcMix(RGB565(74, 200, 110), RGB565(110, 165, 110), s), d = RGB565(46, 150, 84), l = RGB565(206, 246, 180);
+  mcE(60, 106, 36, 4, mcShadow());
+  mcE(31, 98, 14, 8, d); mcE(89, 98, 14, 8, d); mcE(60, 86, 31, 20, c);
+  mcE(42, 104, 9, 4, c); mcE(78, 104, 9, 4, c);
+  mcE(60, 56, 36, 23, c); mcC(40, 36, 12, c); mcC(80, 36, 12, c);
+  mcC(40, 36, 8.5f, MC_WHITE); mcC(80, 36, 8.5f, MC_WHITE);
+  mcE(60, 78 + 3 * b, 13 + 15 * b, 7 + 12 * b, l); mcE(53 - 4 * b, 73, 3 + 2 * b, 2 + b, MC_WHITE);
+  mcEyes(60, 37, 20, s, t, 3.6f);
+  if (mcTalk || s > 0.65f) mcMouth(60, 56, 7, s, t); else mcA(60, 47, 15, 0.15f, 0.85f, 2.4f, MC_INK);
+  mcE(30, 56, 4.5f, 2.8f, MC_PINK); mcE(90, 56, 4.5f, 2.8f, MC_PINK);
+}
+void mcGermoglio(float b, float s, float t) {
+  const uint16_t pot = RGB565(226, 124, 84), rim = RGB565(242, 150, 106), g = mcMix(RGB565(84, 204, 110), RGB565(160, 170, 90), s), g2 = RGB565(50, 160, 84);
+  const float H = 24 + 14 * b, tip = 62 - H, bend = s * 12 + sinf(t * 1.1f) * 1.5f, x = 60 + bend, L = 15 + 9 * b, dr = s * 14 - 5 * b;
+  mcE(60, 109, 28, 4, mcShadow());
+  mcL(60, 66, 60 + bend * 0.35f, 62 - H * 0.5f, 4.5f, g2); mcL(60 + bend * 0.35f, 62 - H * 0.5f, x, tip + 4, 4, g2);
+  const float my = 62 - H * 0.45f, mx = 60 + bend * 0.35f;
+  for (int i = -1; i <= 1; i += 2) for (int k = 0; k < 7; k++) { const float u = k / 6.0f; mcC(mx + i * (3 + L * 1.25f * u), my - 5 * sinf(u * 3.14f) - 4 * u * (1 + b) + dr * u, 1.5f + 6.2f * sinf(0.25f + u * 2.65f), g); }
+  // bocciolo; con la calma il fiore si apre poco a poco (negli esercizi si vede sbocciare)
+  const float fl = constrain((0.42f - s) / 0.2f, 0.0f, 1.0f);
+  if (fl < 1) {
+    mcE(x, tip - 1, 5 + 2 * b, 7.5f + 3 * b, mcMix(RGB565(252, 150, 195), RGB565(214, 150, 170), s));
+    mcClipY = tip + 12; mcE(x, tip + 5 + 2 * b, 5.5f + 2 * b, 4 + b, g2); mcClipY = 1e6f;
+  }
+  if (fl > 0) {
+    for (int i = 0; i < 6; i++) { const float a = i * 1.0472f + t * 0.15f, q = (6 + 2 * b) * fl; mcC(x + cosf(a) * q, tip + sinf(a) * q, (4.5f + 1.5f * b) * (0.4f + 0.6f * fl), RGB565(252, 170, 205)); }
+    mcC(x, tip, (4.5f + b) * fl, RGB565(253, 212, 80));
+  }
+  const float p[8] = {34, 70, 86, 70, 80, 106, 40, 106}; mcPoly(p, 4, pot); mcR(30, 64, 60, 12, 4, rim);
+  mcFace(60, 86, 11, s, t, RGB565(255, 176, 150));
+}
+void mcGattino(float b, float s, float t) {
+  const uint16_t c = mcMix(RGB565(250, 176, 92), RGB565(206, 156, 110), s), d = RGB565(222, 132, 54), w = RGB565(255, 243, 222);
+  const float tw = s > 0.65f ? 11 : 7, sw = sinf(t * (1.3f + s * 5)) * 5, hy = 47 - 2 * b;
+  mcE(60, 107, 34, 4, mcShadow());
+  float px = 82, py = 98; for (int i = 1; i <= 7; i++) { const float u = i / 7.0f, x = 82 + 22 * sinf(u * 2.0f) + sw * u, y = 98 - 42 * u * u; mcL(px, py, x, y, tw, i > 5 ? d : c); px = x; py = y; }
+  mcE(60, 88, 23 + 6 * b, 20 + 2 * b, c); mcE(60, 92, 13 + 6 * b, 14 + 2 * b, w);
+  mcE(48, 104, 8, 4.5f, w); mcE(72, 104, 8, 4.5f, w);
+  const float ex = s > 0.65f ? 9 : 0;
+  for (int i = -1; i <= 1; i += 2) { mcT(60 + i * 29, hy - 2, 60 + i * (27 + ex), hy - 32 + ex * 1.3f, 60 + i * 8, hy - 20, c); mcT(60 + i * 24, hy - 8, 60 + i * (24 + ex * 0.8f), hy - 25 + ex * 1.2f, 60 + i * 13, hy - 18, MC_PINK); }
+  mcE(60, hy, 31, 25, c);
+  mcL(60, hy - 23, 60, hy - 15, 3.5f, d); mcL(51, hy - 21, 52, hy - 15, 3, d); mcL(69, hy - 21, 68, hy - 15, 3, d);
+  mcE(60, hy + 12, 12, 8, w); mcEyes(60, hy, 13, s, t); mcT(57, hy + 6, 63, hy + 6, 60, hy + 9.5f, RGB565(236, 110, 130));
+  if (s > 0.65f || mcTalk) mcMouth(60, hy + 12, 3.5f, s, t); else { mcA(57, hy + 10, 3, 0.05f, 0.95f, 1.8f, MC_INK); mcA(63, hy + 10, 3, 0.05f, 0.95f, 1.8f, MC_INK); }
+  const uint16_t wh = darkMode ? w : d; for (int i = -1; i <= 1; i += 2) { mcL(60 + i * 23, hy + 9, 60 + i * 38, hy + 6, 1.2f, wh); mcL(60 + i * 23, hy + 13, 60 + i * 37, hy + 15, 1.2f, wh); }
 }
 void mcPesce(float b, float s, float t) {
   const float r = 23 + 13 * b, sp = 3 + 9 * s;
@@ -201,22 +232,6 @@ void mcPesce(float b, float s, float t) {
     const float y = 44 - fmodf(t * 9 + i * 11, 33), x = 30 - i * 3, q = 2.0f + i * 0.8f;
     mcC(x, y, q, RGB565(125, 211, 252)); mcC(x, y, q - 1.2f, COL_BG);
   }
-}
-void mcMedusa(float b, float s, float t) {
-  const float w = 25 + 9 * b, v = 1.5f + s * 5;
-  const uint16_t c = mcMix(RGB565(196, 181, 253), RGB565(139, 123, 216), s);
-  for (int i = 0; i < 5; i++) {
-    float px = 0, py = 0;
-    for (int q = 0; q < 8; q++) {
-      const float x = 60 + (i - 2) * w * 0.38f + sinf(t * v + q * 0.7f + i) * (1 + q * 0.55f), y = 60 + q * (5.0f + b);
-      if (q) mcL(px, py, x, y, 3.4f, (i & 1) ? RGB565(240, 171, 252) : RGB565(167, 139, 250));
-      px = x; py = y;
-    }
-  }
-  mcClipY = 62; mcE(60, 60, w, 32, c); mcClipY = 1e6f;
-  for (int i = 0; i < 5; i++) mcC(60 + (i - 2) * w * 0.4f, 61, w * 0.2f, c);
-  mcE(60 - w * 0.45f, 41, 5, 3, RGB565(241, 236, 255));
-  mcFace(60, 49, 9, s, t, RGB565(240, 171, 252));
 }
 void mcFlame(float k, float h, float b, float f, uint16_t c) {
   const float H = 78 * h * k, W = 27 * k * (0.9f + 0.1f * b), B = 102;
@@ -249,7 +264,7 @@ void mcFantasmino(float b, float s, float t) {
   mcFace(x, 46 + y, 9, s, t, MC_PINK);
 }
 
-uint8_t mascot = 0;                                // personaggio scelto (salvato in NVS, sincronizzato con l'app)
+uint8_t mascot = 0;                                // posizione 0..MASCOT_N-1 (in NVS e all'app va MASCOT_ID[mascot])
 
 // Disegna la mascotte nel buffer: centro (cx, cy) in pixel, sc = pixel per unita' della griglia
 void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float b, float s, float t) {
@@ -257,12 +272,12 @@ void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float
   mcClipY = 1e6f;
   b = constrain(b, 0.0f, 1.0f); s = constrain(s, 0.0f, 1.0f);
   switch (mascot) {
-    case 1: mcGoccia(b, s, t); break;
-    case 2: mcPesce(b, s, t); break;
-    case 3: mcMedusa(b, s, t); break;
+    case 1: mcGermoglio(b, s, t); break;
+    case 2: mcGattino(b, s, t); break;
+    case 3: mcPesce(b, s, t); break;
     case 4: mcFiammella(b, s, t); break;
     case 5: mcFantasmino(b, s, t); break;
-    default: mcNuvoletta(b, s, t); break;
+    default: mcRana(b, s, t); break;
   }
 }
 
@@ -270,10 +285,10 @@ void mascotDraw(uint16_t *buf, int w, int h, float cx, float cy, float sc, float
 // Solo nel menu: negli esercizi niente frasi, solo istruzioni. ASCII, max 2 righe da ~126 px
 // (lo controlla il test in host_test). Neutre nel genere e senza promesse ("passera' tra poco").
 const char *MASCOT_SAY[MASCOT_N][3] = {
-  {"Le nuvole\npassano", "Che tempo fa\nli' dentro?", "Oggi volo\nbassa bassa"},
-  {"Una goccia\nalla volta", "Mi adatto\na tutto", "Plic!"},
+  {"Un salto\nalla volta", "Cra cra!", "Gonfio la gola,\npoi la sgonfio"},
+  {"Si cresce\npiano piano", "Una foglia\nal giorno", "Con la calma\nfiorisco"},
+  {"Prrr...", "Fusa in\narrivo", "Mi acciambello\nqui con te"},
   {"Mi gonfio, poi\nmi sgonfio", "Niente spine,\npromesso", "Blub blub"},
-  {"Segui la\ncorrente", "Fluttuo qui\ncon te", "Senza fretta,\ncome il mare"},
   {"Basta una\npiccola luce", "Ti scaldo\nun po'?", "Resto accesa\nper te"},
   {"Io, far paura?\nMacche'!", "Ci sono, anche\nin silenzio", "Fluttuare\nrilassa molto"}};
 const char *SAY_MENU[6] = {

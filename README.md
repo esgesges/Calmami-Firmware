@@ -1,4 +1,4 @@
-# CalmDevice v5.2 — "Make it yours"
+# CalmDevice v5.3 — "Make it yours"
 
 Dispositivo per aiutare chi soffre d'ansia a calmarsi: misura battito e SpO2, e guida esercizi di respirazione e rilassamento
 scegliendo e adattando quelli che funzionano meglio per te. **Non e' un dispositivo medico.**
@@ -91,3 +91,7 @@ Nell'app: Impostazioni -> Aggiorna via Bluetooth, scegli `calm_device.ino.bin`, 
 - Interfaccia piu' fluida: le schermate cambiano in dissolvenza, gli elenchi scorrono, i testi appaiono gradualmente. L'attacco di panico parte senza attese, come prima.
 - Mentre tieni premuto, una linea in alto mostra quanto manca.
 - Testi rivisti: piu' semplici, piu' gentili e adatti a chiunque.
+
+## Novita' v5.3
+- Tre mascotte nuove: Ranocchio, Germoglio (fiorisce man mano che ti calmi) e Gattino. Non ci sono piu' Nuvoletta, Goccia e Medusa: chi le usava trova il Ranocchio.
+- A riposo lo schermo diventa molto piu' scuro di prima.

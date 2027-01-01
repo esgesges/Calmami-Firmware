@@ -76,8 +76,8 @@ int main() {
   // scelta dal menu Opzioni
   setMascot(5); enterSettings(); press(); press(); press(); snap("t_settings"); hold(); CHK(screen == SCR_MASCOT);
   press(); CHK(mascot == 0); press(); CHK(mascot == 1); run(300); snap("t_pick");
-  hold(); CHK(screen == SCR_SETTINGS && seSel == 3 && prefs.getUChar("masc", 9) == 1);
-  CHK(configChar->last.size() == 4 && configChar->last[3] == 1);
+  hold(); CHK(screen == SCR_SETTINGS && seSel == 3 && prefs.getUChar("masc", 99) == MASCOT_ID[1]);
+  CHK(configChar->last.size() == 4 && configChar->last[3] == MASCOT_ID[1]);
   // le altre voci sono ancora al posto giusto
   for (int k = 0; k < 5; k++) press(); CHK(seSel == SE_RESET); hist.t[0][3].uses = 5; hold(); CHK(seConfirm == SE_RESET && hist.t[0][3].uses == 5); hold(); CHK(hist.t[0][3].uses == 0);
   press(); press(); press(); hold(); CHK(screen == SCR_MAIN);
@@ -85,7 +85,12 @@ int main() {
   pendingCfgVal[0] = 4; pendingCfgVal[1] = 2; pendingCfgVal[2] = 1; pendingCfgVal[3] = 4; pendingCfg = true; run(5);
   CHK(mascot == 4 && configChar->last[3] == 4 && configChar->last[2] == 1);
   pendingCfgVal[3] = 0xFF; pendingCfg = true; run(5); CHK(mascot == 4);
-  pendingCfgVal[3] = 77; pendingCfg = true; run(5); CHK(mascot == 4);
+  pendingCfgVal[3] = 77; pendingCfg = true; run(5); CHK(mascot == 4 && configChar->last[3] == 4);
+  // v5.3: codici fissi. Quelli tolti non cambiano nulla ma vengono confermati; in NVS valgono la prima mascotte
+  for (int id : {0, 1, 3}) { pendingCfgVal[3] = id; pendingCfg = true; run(5); CHK(mascot == 4 && configChar->last[3] == id); publishConfig(); CHK(configChar->last[3] == 4); }
+  for (int i = 0; i < MASCOT_N; i++) { pendingCfgVal[3] = MASCOT_ID[i]; pendingCfg = true; run(5); CHK(mascot == i && configChar->last[3] == MASCOT_ID[i] && prefs.getUChar("masc", 99) == MASCOT_ID[i]); loadSettings(); CHK(mascot == i); }
+  for (int id : {0, 1, 3, 77}) { prefs.putUChar("masc", id); loadSettings(); CHK(mascot == 0); }
+  prefs.putUChar("masc", 2); loadSettings(); CHK(!strcmp(MASCOT_NAME[mascot], "Pesce palla")); setMascot(4);
   // tema durante una sessione: l'app riceve il valore richiesto
   begin(4); run(100); pendingCfgVal[2] = 0; pendingCfg = true; run(5);
   CHK(darkMode && themePending && configChar->last[2] == 0); endSession(false); CHK(!darkMode); setTheme(true);
