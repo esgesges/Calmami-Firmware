@@ -1,5 +1,5 @@
 /*
-  CalmDevice firmware v5.5 (ESP32-S3)  --  "Make it yours"
+  CalmDevice firmware v5.6 (ESP32-S3)  --  "Make it yours"
 
   Arduino IDE: scheda "ESP32S3 Dev Module", core ESP32 3.x, Serial Monitor 115200.
   Librerie: Adafruit GFX, Adafruit ST7735 and ST7789, Adafruit BusIO, SparkFun MAX3010x.
@@ -9,7 +9,7 @@
   Perche': l'IDE inserisce automaticamente i prototipi delle funzioni prima della prima funzione del .ino,
   e un tipo definito dopo di essa produce errori tipo "'Al' has not been declared".
 */
-#define FW_VERSION "5.5"
+#define FW_VERSION "5.6"
 #include "ui.h"
 
 uint32_t flushAt = 0;

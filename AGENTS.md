@@ -1,4 +1,4 @@
-# AGENTS.md — CalmDevice firmware v5.5
+# AGENTS.md — CalmDevice firmware v5.6
 
 Guida per chi (persona o agente AI) deve modificare il firmware. Lingua dell'interfaccia: italiano, **solo caratteri ASCII**
 (i font GFX non hanno le lettere accentate: si scrive `e'`, `puo'`, `Luminosita'`).
@@ -110,8 +110,8 @@ Verificato sul PC (compilazione con librerie finte, test, rendering delle scherm
 `TFT_INVERT` in `ui.h` (false). La libreria Adafruit ST7789 attiva l'inversione (INVON) in `init()`; su questo pannello il tema scuro appariva chiaro e viceversa. Se i colori risultano al negativo, cambiare questo valore, non i temi.
 
 ## Mascotte (v4.2, `mascot.h`)
-Sostituisce l'orb. 7 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fiammella, Fantasmino, Squalo), se ne vede uno solo, scelto in Opzioni -> Mascotte o dall'app. NVS: chiave `masc`.
-- **Codici (v5.3)**: in NVS e via BLE va il codice fisso `MASCOT_ID` (2 Pesce palla, 4 Fiammella, 5 Fantasmino, 6 Ranocchio, 7 Germoglio, 8 Gattino, 9 Squalo), non la posizione. 0, 1 e 3 erano Nuvoletta, Goccia e Medusa: non riusarli. Se l'app scrive un codice tolto la mascotte non cambia, ma il codice torna indietro com'e', altrimenti la vecchia app lo riscrive senza fine.
+Sostituisce l'orb. 12 personaggi (Ranocchio, Germoglio, Gattino, Pesce palla, Fiammella, Fantasmino, Squalo, Panda, Stella, Luna, Koala, Tartaruga), se ne vede uno solo, scelto in Opzioni -> Mascotte o dall'app. NVS: chiave `masc`.
+- **Codici (v5.3)**: in NVS e via BLE va il codice fisso `MASCOT_ID` (2 Pesce palla, 4 Fiammella, 5 Fantasmino, 6 Ranocchio, 7 Germoglio, 8 Gattino, 9 Squalo, 10 Panda, 11 Stella, 12 Luna, 13 Koala, 14 Tartaruga), non la posizione. 0, 1 e 3 erano Nuvoletta, Goccia e Medusa: non riusarli. Se l'app scrive un codice tolto la mascotte non cambia, ma il codice torna indietro com'e', altrimenti la vecchia app lo riscrive senza fine.
 - Disegni via codice su griglia 120x120, antialias a 4 sotto-righe, parametri `b` respiro, `s` agitazione, `t` tempo. Nessuna bitmap: la flash e' quasi piena.
 - **Movimenti fluidi (v5.5)**: i disegni non leggono i valori richiesti ma la posa `mp` (`McPose`), che li insegue. Regole per non far tornare gli scatti:
   - niente `if (s > ...)` che fa comparire o sparire qualcosa: usare `mp.calm`, `mp.worry`, `mp.talk` (0..1) come quantita';
@@ -142,9 +142,9 @@ Dalla v4.4 e' l'unico aggiornamento senza cavo: il WiFi e' stato tolto per liber
 - Negli esercizi il battito e' grande in alto (`bpmStrip`), con la SpO2 indicativa a destra (v5.1), in colore neutro anche se alto: un numero rosso agiterebbe chi sta male.
 
 ## Pubblicare una versione
-1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.6") e compilare con "Esporta binario compilato".
+1. Cambiare `FW_VERSION` in `calm_device.ino` (es. "5.7") e compilare con "Esporta binario compilato".
 2. Provare l'aggiornamento via Bluetooth sul proprio dispositivo.
-3. Su GitHub creare una release con tag `v5.6` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
+3. Su GitHub creare una release con tag `v5.7` (uguale a `FW_VERSION`), non pre-release, e allegare `calm_device.ino.bin` (non il merged).
 L'app confronta il tag con la versione letta dal dispositivo: se non coincidono, propone l'aggiornamento all'infinito.
 
 ## Uso senza telefono (v4.5)
